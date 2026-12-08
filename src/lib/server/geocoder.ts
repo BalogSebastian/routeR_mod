@@ -7,7 +7,7 @@
 
 export type GeoResult = { label: string; lon: number; lat: number; cc?: string };
 
-const UA = "tesotter-routeR/1.1 (+https://router-tesotter.vercel.app)";
+const UA = "tesotter-routeR/1.1 (+https://router-by-tesotter.vercel.app)";
 const HEDGE_MS = 1500;
 const TOTAL_MS = 12000;
 

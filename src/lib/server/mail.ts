@@ -6,7 +6,7 @@ import { firstName, routerMailHtml } from "./mail-template";
 import { getDb } from "./models";
 
 /** az e-mailekben lévő linkek alapcíme: mindig a publikus cím, soha nem localhost */
-const PUBLIC_URL = "https://router-tesotter.vercel.app";
+const PUBLIC_URL = "https://router-by-tesotter.vercel.app";
 const site = () => {
   const v = (process.env.SITE_URL ?? "").trim().replace(/\/$/, "");
   return /^https:\/\//.test(v) && !/localhost|127\.0\.0\.1/.test(v) ? v : PUBLIC_URL;
