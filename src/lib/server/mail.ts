@@ -1,5 +1,7 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import nodemailer from "nodemailer";
-import { graphConfig, sendViaGraph } from "./graph-mail";
+import { graphConfig, sendViaGraph, type MailAttachment } from "./graph-mail";
 import { firstName, routerMailHtml } from "./mail-template";
 import { getDb } from "./models";
 
@@ -51,13 +53,27 @@ export function mailChannel(): string {
   return "nincs beállítva";
 }
 
-async function send(to: string, subject: string, html: string, fromName?: string, replyTo?: string): Promise<SendResult> {
+/** a regisztrációs visszaigazoláshoz csatolt dokumentumok (src/data/docs; a next.config.ts teszi a függvény mellé) */
+const DOCS = ["routeR-ASZF.pdf", "routeR-Adatkezeles.pdf", "routeR-Tajekoztato.pdf"];
+let docsCache: Promise<MailAttachment[]> | null = null;
+function routerDocs(): Promise<MailAttachment[]> {
+  return (docsCache ??= Promise.all(DOCS.map(async (name) => ({
+    name, contentType: "application/pdf",
+    base64: (await readFile(path.join(process.cwd(), "src/data/docs", name))).toString("base64"),
+  }))).catch((e) => {
+    docsCache = null;
+    console.error("A routeR-dokumentumok nem olvashatók, a levél melléklet nélkül megy ki:", (e as Error).message);
+    return [];
+  }));
+}
+
+async function send(to: string, subject: string, html: string, fromName?: string, replyTo?: string, attachments?: MailAttachment[]): Promise<SendResult> {
   let res: SendResult;
   const g = graphConfig();
   if (g) {
     // Microsoft 365 / Graph: elsődleges csatorna, ha be van állítva
     try {
-      const r = await sendViaGraph(fromName ? { ...g, fromName } : g, { to, subject, html, replyTo });
+      const r = await sendViaGraph(fromName ? { ...g, fromName } : g, { to, subject, html, replyTo, attachments });
       res = { ok: true, accepted: [to], response: `Graph ${r.status} (${g.from})` };
     } catch (e) {
       console.error("Graph e-mail küldési hiba:", (e as Error).message);
@@ -70,7 +86,8 @@ async function send(to: string, subject: string, html: string, fromName?: string
   if (!t) res = { ok: false, error: "Nincs beállítva levélküldés a szerveren (MS_TENANT_ID / MS_CLIENT_ID / MS_CLIENT_SECRET / MAIL_FROM, vagy EMAIL_USER / EMAIL_PASS)." };
   else {
     try {
-      const r = await t.sendMail({ from: `"${fromName ?? "routeR by tesotter"}" <${process.env.EMAIL_USER}>`, to, subject, html, replyTo });
+      const r = await t.sendMail({ from: `"${fromName ?? "routeR by tesotter"}" <${process.env.EMAIL_USER}>`, to, subject, html, replyTo,
+        attachments: attachments?.map((a) => ({ filename: a.name, content: Buffer.from(a.base64, "base64"), contentType: a.contentType })) });
       res = r.accepted?.length
         ? { ok: true, accepted: r.accepted as string[], response: r.response }
         : { ok: false, error: `A levelet a szerver nem fogadta el: ${r.rejected?.join(", ") ?? "ismeretlen ok"}`, response: r.response };
@@ -135,11 +152,12 @@ export async function sendRegistrationReceived(to: string, name: string) {
     paragraphs: [
       `Kedves ${esc(name)}!`,
       "Köszönjük, hogy regisztráltál a <b>routeR</b>-be. A fiókod létrejött, most már csak a jóváhagyásunk hiányzik.",
+      "A levélhez csatoltuk a routeR <b>Általános Szerződési Feltételeit</b>, az <b>Adatkezelési tájékoztatót</b> és a <b>Tájékoztatót</b> (PDF), hogy minden egy helyen meglegyen.",
     ],
     callout: { label: "MI TÖRTÉNIK MOST?", html: "A regisztrációdat <b style=\"color:#00FF9D\">rövid időn belül elbíráljuk</b>, és e-mailben megírjuk, megadjuk-e a hozzáférést." },
     signed: true,
     why: "Ezt a levelet azért kaptad, mert regisztráltál a routeR-be. Ha nem te voltál, nyugodtan hagyd figyelmen kívül.",
-  }), SEBASTIAN);
+  }), SEBASTIAN, undefined, await routerDocs());
 }
 
 /** elutasítás (függő fiók tiltása): értesítés a felhasználónak */

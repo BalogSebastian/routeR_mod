@@ -69,7 +69,8 @@ export class GraphMailError extends Error {
 
 /* ───────── küldés ───────── */
 
-export interface MailInput { to: string; subject: string; html: string; replyTo?: string }
+export interface MailAttachment { name: string; contentType: string; base64: string }
+export interface MailInput { to: string; subject: string; html: string; replyTo?: string; attachments?: MailAttachment[] }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -82,6 +83,9 @@ export async function sendViaGraph(c: GraphConfig, m: MailInput): Promise<{ stat
       toRecipients: [{ emailAddress: { address: m.to } }],
       from: { emailAddress: { address: c.from, name: c.fromName } },
       ...(m.replyTo ? { replyTo: [{ emailAddress: { address: m.replyTo } }] } : {}),
+      ...(m.attachments?.length
+        ? { attachments: m.attachments.map((a) => ({ "@odata.type": "#microsoft.graph.fileAttachment", name: a.name, contentType: a.contentType, contentBytes: a.base64 })) }
+        : {}),
     },
     // az elküldött levelek látszanak a postafiók „Elküldött elemek” mappájában
     saveToSentItems: true,
@@ -95,7 +99,7 @@ export async function sendViaGraph(c: GraphConfig, m: MailInput): Promise<{ stat
         method: "POST",
         headers: { Authorization: `Bearer ${await token(c)}`, "Content-Type": "application/json" },
         body,
-        signal: AbortSignal.timeout(20_000),
+        signal: AbortSignal.timeout(m.attachments?.length ? 45_000 : 20_000),
       });
     } catch (e) {
       if (e instanceof GraphMailError) throw e;
