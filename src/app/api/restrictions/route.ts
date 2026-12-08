@@ -1,6 +1,7 @@
 import { getUser } from "@/lib/server/auth";
 import { getDb } from "@/lib/server/models";
-import { hasCoverage, parkingsNear } from "@/lib/server/parkings";
+import { OverpassError, overpass } from "@/lib/server/overpass";
+import { hasCoverage, parkingsInBox, parkingsNear } from "@/lib/server/parkings";
 import type { NextRequest } from "next/server";
 
 /**
@@ -8,13 +9,6 @@ import type { NextRequest } from "next/server";
  * Tiltott (hgv=no), súly-, magasság-, szélesség-, hosszkorlát.
  */
 export const maxDuration = 60;
-
-const ENDPOINTS = [
-  "https://overpass-api.de/api/interpreter",
-  "https://overpass.openstreetmap.fr/api/interpreter",
-  "https://overpass.private.coffee/api/interpreter",
-  "https://overpass.kumi.systems/api/interpreter",
-];
 
 interface OverpassWay {
   id: number;
@@ -63,17 +57,8 @@ export async function GET(req: NextRequest) {
       nwr["amenity"="rest_area"]${ar};
       nwr["highway"="services"]${ar};
     );out tags center 1500;`;
-    const askN = async (ep: string): Promise<{ elements: OverpassWay[] }> => {
-      const res = await fetch(ep, {
-        method: "POST", body: "data=" + encodeURIComponent(qn),
-        headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json", "User-Agent": "tesotter-truck-planner/1.0" },
-        signal: AbortSignal.timeout(55000),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.json();
-    };
     try {
-      const data = await Promise.any(ENDPOINTS.map(askN));
+      const data = await overpass<OverpassWay>(qn, 50000);
       const k = Math.cos((+la * Math.PI) / 180);
       const seen = new Set<string>();
       const features = data.elements.map((el) => {
@@ -102,7 +87,7 @@ export async function GET(req: NextRequest) {
       await NearCache.updateOne({ _id: `${la},${lo},${r}` }, { $set: { fc, at: new Date() } }, { upsert: true }).catch(() => {});
       return Response.json(fc, { headers: { "Cache-Control": "private, max-age=86400" } });
     } catch (e) {
-      const detail = e instanceof AggregateError ? e.errors.map((x, i) => `${ENDPOINTS[i]?.split("/")[2]}: ${(x as Error).message}`) : [String(e)];
+      const detail = e instanceof OverpassError ? e.detail : [String(e)];
       console.error("nearby overpass", detail);
       return Response.json({ error: "A parkoló-adatbázis (Overpass) most túlterhelt – próbáld újra.", detail }, { status: 504 });
     }
@@ -129,24 +114,18 @@ export async function GET(req: NextRequest) {
     way["highway"]["hazmat"="no"](${bb});
   );out tags geom 2500;`;
 
-  const ask = async (ep: string): Promise<{ elements: OverpassWay[] }> => {
-    const res = await fetch(ep, {
-      method: "POST",
-      body: "data=" + encodeURIComponent(q),
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        Accept: "application/json",
-        "User-Agent": "tesotter-truck-planner/1.0",
-      },
-      signal: AbortSignal.timeout(22000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
-  };
+  // parkoló-réteg: ahol van saját adat, onnan – azonnali, és nem függ az Overpass-tól
+  if (parking && hasCoverage((s + n) / 2, (w + e) / 2)) {
+    const features = parkingsInBox(s, w, n, e).map((r) => ({
+      type: "Feature" as const,
+      geometry: { type: "Point" as const, coordinates: [r.lon, r.lat] },
+      properties: { name: r.name, capacity: r.capacity, fee: r.fee, supervised: r.supervised, operator: r.operator },
+    }));
+    return Response.json({ type: "FeatureCollection", features }, { headers: { "Cache-Control": "private, max-age=3600" } });
+  }
 
   try {
-    // a leggyorsabb működő tükör nyer
-    const data = await Promise.any(ENDPOINTS.map(ask));
+    const data = await overpass<OverpassWay>(q, 25000);
     if (parking) {
       const pts = data.elements
         .map((el) => {
@@ -196,8 +175,8 @@ export async function GET(req: NextRequest) {
       { type: "FeatureCollection", features },
       { headers: { "Cache-Control": "public, s-maxage=3600, stale-while-revalidate=86400" } },
     );
-  } catch {
-    // alább: hibaág
+  } catch (err) {
+    console.error("restrictions overpass", err instanceof OverpassError ? err.detail : err);
   }
   return Response.json({ error: "A korlátozás-adatbázis (Overpass) most túlterhelt – próbáld újra pár másodperc múlva." }, { status: 504 });
 }

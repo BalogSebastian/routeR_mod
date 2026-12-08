@@ -93,7 +93,7 @@ export function crossingAllowed(
   return { allowed: false, reason: `Csak ${req} ${MODE_LABEL[c.mode]} esetén használható – ennél a fuvarnál nincs, ezért elkerüljük.` };
 }
 
-const shortLabel = (l: string) => l.split(/[—,]/)[0].trim();
+const shortLabel = (l?: string) => (l ?? "").split(/[—,]/)[0].trim();
 
 /** kis négyzet (lezárt terület) az átkelő körül [lng,lat][] */
 export function crossingSquare(c: BorderCrossing): LngLat[] {
