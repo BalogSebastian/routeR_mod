@@ -1,10 +1,11 @@
 import { countryAt } from "./countries";
+import { geocodeReverse } from "./server/geocoder";
 import type { LngLat, Waypoint } from "./types";
 
 /**
  * Egy pont pontos országa. A beépített (1:50m) határ a határ közelében pontatlan
  * (pl. Konstanz a durva poligonon Svájcba esik), ezért ha a pont ~6 km-en belül van egy
- * határhoz, a Photon geokódolót kérdezzük meg; hiba esetén marad a durva becslés.
+ * határhoz, a geokódolót (Photon, tartalék: Nominatim) kérdezzük meg; hiba esetén marad a durva becslés.
  */
 const memo = new Map<string, string | null>();
 
@@ -27,15 +28,8 @@ export async function preciseCountry(p: LngLat): Promise<string | null> {
   let cc = coarse;
   if (nearBorder(p, coarse)) {
     try {
-      const r = await fetch(`https://photon.komoot.io/reverse?lat=${p[1]}&lon=${p[0]}&limit=1`, {
-        headers: { "User-Agent": "tesotter-truck-planner/1.1" },
-        signal: AbortSignal.timeout(5000),
-      });
-      if (r.ok) {
-        const j = (await r.json()) as { features?: { properties?: { countrycode?: string } }[] };
-        const c = j.features?.[0]?.properties?.countrycode;
-        if (c && /^[A-Za-z]{2}$/.test(c)) cc = c.toUpperCase();
-      }
+      const c = (await geocodeReverse(p[1], p[0]))[0]?.cc;
+      if (c && /^[A-Za-z]{2}$/.test(c)) cc = c.toUpperCase();
     } catch { /* marad a durva becslés */ }
   }
   memo.set(key, cc);

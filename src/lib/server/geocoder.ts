@@ -1,0 +1,154 @@
+/**
+ * Geokódolás két ingyenes, OSM-alapú forrással.
+ * A Photon (komoot) az elsődleges; ha nem válaszol HEDGE_MS alatt (vagy hibát ad),
+ * párhuzamosan a Nominatim is indul, és az első használható válasz nyer.
+ * A nyilvános Photon időnként percekig túlterhelt (40+ mp válaszidő) – ez fedi le.
+ */
+
+export type GeoResult = { label: string; lon: number; lat: number; cc?: string };
+
+const UA = "tesotter-routeR/1.1 (+https://router-by-tesotter.vercel.app)";
+const HEDGE_MS = 1500;
+const TOTAL_MS = 12000;
+
+/* ---------- egyszerű memória-gyorsítótár (példányonként) ---------- */
+const cache = new Map<string, { at: number; v: GeoResult[] }>();
+const TTL = 30 * 60 * 1000;
+function cached(key: string) {
+  const c = cache.get(key);
+  if (c && Date.now() - c.at < TTL) return c.v;
+  if (c) cache.delete(key);
+  return null;
+}
+function remember(key: string, v: GeoResult[]) {
+  if (!v.length) return;
+  cache.set(key, { at: Date.now(), v });
+  if (cache.size > 3000) cache.delete(cache.keys().next().value as string);
+}
+
+/* ---------- Nominatim: legfeljebb ~1 kérés/mp (használati szabály) ---------- */
+let nomNext = 0;
+async function nomSlot(signal: AbortSignal) {
+  const now = Date.now();
+  const at = Math.max(now, nomNext);
+  nomNext = at + 1000;
+  if (at > now) {
+    await new Promise<void>((res, rej) => {
+      const t = setTimeout(res, at - now);
+      signal.addEventListener("abort", () => { clearTimeout(t); rej(new Error("abort")); }, { once: true });
+    });
+  }
+}
+
+function label(line1: (string | undefined | null)[], line2: (string | undefined | null)[]) {
+  const a = line1.filter(Boolean).join(", ");
+  const b = line2.filter(Boolean).join(", ");
+  return [a, b].filter(Boolean).join(" — ");
+}
+
+/* ---------- Photon ---------- */
+type PhotonFeature = { geometry: { coordinates: [number, number] }; properties: Record<string, string> };
+function fromPhoton(features: PhotonFeature[]): GeoResult[] {
+  return features.map((f) => {
+    const p = f.properties;
+    return {
+      label: label(
+        [p.name, p.street && `${p.street}${p.housenumber ? " " + p.housenumber : ""}`],
+        [p.postcode, p.city && p.city !== p.name ? p.city : null, p.state, p.country],
+      ),
+      lon: f.geometry.coordinates[0],
+      lat: f.geometry.coordinates[1],
+      cc: p.countrycode?.toUpperCase(),
+    };
+  });
+}
+async function photon(url: string, signal: AbortSignal): Promise<GeoResult[]> {
+  const r = await fetch(url, { headers: { "User-Agent": UA }, signal });
+  if (!r.ok) throw new Error(`photon ${r.status}`);
+  const j = (await r.json()) as { features?: PhotonFeature[] };
+  return fromPhoton(j.features ?? []);
+}
+
+/* ---------- Nominatim ---------- */
+type NomItem = {
+  lat: string; lon: string; name?: string; display_name?: string;
+  address?: Record<string, string>;
+};
+function fromNominatim(items: NomItem[]): GeoResult[] {
+  return items.map((it) => {
+    const a = it.address ?? {};
+    const city = a.city || a.town || a.village || a.municipality || a.hamlet;
+    const street = a.road && `${a.road}${a.house_number ? " " + a.house_number : ""}`;
+    const name = it.name && it.name !== a.road && it.name !== city ? it.name : null;
+    let l = label([name, street], [a.postcode, city, a.county && !city ? a.county : null, a.state, a.country]);
+    if (!l) l = it.display_name ?? "";
+    return { label: l, lon: +it.lon, lat: +it.lat, cc: a.country_code?.toUpperCase() };
+  }).filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lon) && x.label);
+}
+async function nominatim(url: string, signal: AbortSignal): Promise<GeoResult[]> {
+  await nomSlot(signal);
+  const r = await fetch(url, { headers: { "User-Agent": UA, "Accept-Language": "en" }, signal });
+  if (!r.ok) throw new Error(`nominatim ${r.status}`);
+  const j = (await r.json()) as NomItem[] | NomItem | { error?: string };
+  if (Array.isArray(j)) return fromNominatim(j);
+  if ("lat" in j) return fromNominatim([j as NomItem]);
+  return [];
+}
+
+/* ---------- versenyeztetés ---------- */
+async function race(primary: (s: AbortSignal) => Promise<GeoResult[]>, backup: (s: AbortSignal) => Promise<GeoResult[]>) {
+  const ctrl = new AbortController();
+  const total = setTimeout(() => ctrl.abort(), TOTAL_MS);
+  try {
+    return await new Promise<GeoResult[]>((resolve, reject) => {
+      let pending = 2;
+      let started = false;
+      let fallbackEmpty: GeoResult[] | null = null;
+      const done = (v: GeoResult[]) => { ctrl.abort(); resolve(v); };
+      const fail = () => {
+        pending--;
+        if (pending === 0) fallbackEmpty ? resolve(fallbackEmpty) : reject(new Error("geocoder unavailable"));
+      };
+      const startBackup = () => {
+        if (started) return;
+        started = true;
+        backup(ctrl.signal).then((v) => (v.length ? done(v) : ((fallbackEmpty = v), fail())), (e) => { if (!ctrl.signal.aborted) console.warn("[geocode] tartalék hiba:", String(e)); fail(); });
+      };
+      const hedge = setTimeout(startBackup, HEDGE_MS);
+      primary(ctrl.signal).then(
+        (v) => {
+          if (v.length) { clearTimeout(hedge); done(v); }
+          else { fallbackEmpty = v; fail(); startBackup(); }
+        },
+        (e) => { if (!ctrl.signal.aborted) console.warn("[geocode] Photon hiba:", String(e)); fail(); startBackup(); },
+      );
+    });
+  } finally {
+    clearTimeout(total);
+  }
+}
+
+export async function geocodeSearch(q: string): Promise<GeoResult[]> {
+  const key = `s:${q.toLowerCase()}`;
+  const hit = cached(key);
+  if (hit) return hit;
+  const enc = encodeURIComponent(q);
+  const v = await race(
+    (s) => photon(`https://photon.komoot.io/api/?q=${enc}&limit=6&lang=en`, s),
+    (s) => nominatim(`https://nominatim.openstreetmap.org/search?q=${enc}&format=jsonv2&addressdetails=1&limit=6`, s),
+  );
+  remember(key, v);
+  return v;
+}
+
+export async function geocodeReverse(lat: number, lon: number, placeOnly = false): Promise<GeoResult[]> {
+  const key = `r:${lat.toFixed(5)},${lon.toFixed(5)}:${placeOnly ? 1 : 0}`;
+  const hit = cached(key);
+  if (hit) return hit;
+  const v = await race(
+    (s) => photon(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&lang=en${placeOnly ? "&layer=city&layer=locality" : ""}`, s),
+    (s) => nominatim(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=jsonv2&addressdetails=1&zoom=${placeOnly ? 10 : 18}`, s),
+  );
+  remember(key, v);
+  return v;
+}
