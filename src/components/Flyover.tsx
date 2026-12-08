@@ -13,6 +13,7 @@ const KIND: Record<string, { icon: string; label: string }> = {
   break: { icon: "☕", label: "45 perc szünet" },
   rest: { icon: "🌙", label: "Napi pihenő" },
   wait: { icon: "⏳", label: "Várakozás (tilalom)" },
+  dwell: { icon: "📦", label: "Megállás" },
   ferry: { icon: "⛴", label: "Komp / vasút" },
 };
 const SPEEDS = [1, 2, 4, 8];

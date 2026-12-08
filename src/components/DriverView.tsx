@@ -9,11 +9,14 @@ import { dt, dur, flag } from "@/lib/format";
 
 const FlyPlayer = dynamic(() => import("./FlyPlayer"), { ssr: false, loading: () => <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900 text-sm font-medium text-white/80">Lejátszó betöltése…</div> });
 
+import DriverTracking from "./DriverTracking";
+
 const KIND: Record<string, { icon: string; label: string; tone: string }> = {
   break: { icon: "☕", label: "45 perc szünet", tone: "bg-amber-50 text-amber-700" },
   rest: { icon: "🌙", label: "Napi pihenő", tone: "bg-indigo-50 text-indigo-700" },
   wait: { icon: "⏳", label: "Várakozás (tilalom)", tone: "bg-rose-50 text-rose-700" },
   ferry: { icon: "⛴", label: "Komp / vasút", tone: "bg-sky-50 text-sky-700" },
+  dwell: { icon: "📦", label: "Megállás", tone: "bg-emerald-50 text-emerald-700" },
 };
 const CARGO_ICON: Record<string, string> = { load: "⬆", unload: "⬇", both: "⇅", none: "•" };
 
@@ -31,19 +34,34 @@ function Sect({ title, children }: { title: string; children: React.ReactNode })
 /** Sofőr-oldal: mobilra, nagy gombokkal; a navigáció egy koppintással indul. */
 export default function DriverView() {
   // a komponens csak a böngészőben fut (ssr: false), ezért a hash az első rendereléskor olvasható
-  const [hash] = useState(() => window.location.hash.match(/#d=([^&]+)/)?.[1] ?? "");
+  // rövid link (/s/<id> → ?l=<id>): az útvonal-adat a szerverről jön; hosszú link: a címben (#d=…) utazik
+  const [linkId] = useState(() => (window.location.hash.match(/[#&]l=([A-Za-z0-9_-]{12,32})/)?.[1] ?? new URLSearchParams(window.location.search).get("l")?.match(/^[A-Za-z0-9_-]{12,32}$/)?.[0] ?? ""));
+  const [hash, setHash] = useState(() => window.location.hash.match(/#d=([^&]+)/)?.[1] ?? "");
   // a „videó-link” (&play=1) rögtön elindítja a lejátszást
-  const [playing, setPlaying] = useState(() => /[#&]play=1/.test(window.location.hash));
-  const key = `tesotter-driver-${hash.slice(-24)}`;
+  const [playing, setPlaying] = useState(() => /[#&]play=1/.test(window.location.hash) || new URLSearchParams(window.location.search).get("play") === "1");
+  const key = `tesotter-driver-${linkId || hash.slice(-24)}`;
   const [trip, setTrip] = useState<DriverTrip | null>(null);
-  const [err, setErr] = useState(hash ? "" : "Hiányzó útvonal – kérd újra a linket a diszpécsertől.");
+  const [err, setErr] = useState(hash || linkId ? "" : "Hiányzó útvonal – kérd újra a linket a diszpécsertől.");
+  useEffect(() => {
+    if (hash || !linkId) return;
+    let alive = true;
+    fetch(`/api/driver-links/${linkId}/data`)
+      .then(async (r) => {
+        const j = (await r.json().catch(() => null)) as { d?: string } | null;
+        if (!alive) return;
+        if (r.ok && j?.d) setHash(j.d);
+        else setErr(r.status === 404 ? "Ez a link már nem érhető el – kérd újra a diszpécsertől." : "Nem sikerült betölteni az útvonalat. Ellenőrizd az internetet, és nyisd meg újra a linket.");
+      })
+      .catch(() => { if (alive) setErr("Nem sikerült betölteni az útvonalat. Ellenőrizd az internetet, és nyisd meg újra a linket."); });
+    return () => { alive = false; };
+  }, [hash, linkId]);
   const [done, setDone] = useState<number[]>(() => {
     try { return JSON.parse(localStorage.getItem(key) ?? "[]"); } catch { return []; }
   });
 
   // követett link (#…&l=<id>): a megnyitás jelzése a diszpécsernek, böngészőnként fél óránként legfeljebb egyszer
   useEffect(() => {
-    const id = window.location.hash.match(/[#&]l=([A-Za-z0-9_-]{12,32})/)?.[1];
+    const id = linkId;
     if (!id) return;
     const k = `routeR.opened.${id}`;
     try {
@@ -52,7 +70,7 @@ export default function DriverView() {
       localStorage.setItem(k, String(Date.now()));
     } catch { /* tiltott tároló: ilyenkor is jelzünk */ }
     void fetch(`/api/driver-links/${id}/open`, { method: "POST", keepalive: true }).catch(() => {});
-  }, []);
+  }, [linkId]);
 
   useEffect(() => {
     if (!hash) return;
@@ -171,6 +189,8 @@ export default function DriverView() {
             </span>
           </button>
         </section>
+
+        {linkId && <DriverTracking id={linkId} />}
 
         <Sect title="Megállók">
           <ol className="relative space-y-3 before:absolute before:bottom-6 before:left-[29px] before:top-6 before:w-0.5 before:rounded-full before:bg-gradient-to-b before:from-emerald-300 before:via-violet-200 before:to-rose-300">

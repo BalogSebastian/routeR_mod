@@ -9,7 +9,7 @@ export const metadata = { title: "Sofőr-linkek" };
 export default async function DriversPage() {
   const u = (await getUser())!;
   const { DriverLink } = await getDb();
-  const rows = await DriverLink.find({ userId: u._id }).sort({ sentAt: -1 }).limit(300).lean();
+  const rows = await DriverLink.find({ userId: u._id, channel: { $exists: true } }).sort({ sentAt: -1 }).limit(300).lean();
   const links: DriverLinkItem[] = rows.map((r) => ({
     id: r._id, tripName: r.tripName, from: r.from, to: r.to, km: r.km, dep: r.dep, arr: r.arr, driver: r.driver, channel: r.channel,
     sentAt: new Date(r.sentAt).toISOString(), opens: r.opens ?? 0, d: r.d,

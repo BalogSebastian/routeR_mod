@@ -85,6 +85,13 @@ export function navPoints(r: RouteResult, wps: Waypoint[], maxGapKm = 220): NavP
     const i = Math.min(g.length - 1, indexAtKm(cum, (c.startKm + 2) * scale));
     cands.push({ i, prio: 1, p: { lat: g[i][1], lon: g[i][0], stop: false, label: `→ ${COUNTRY_NAMES[c.country] ?? c.country}` } });
   });
+  // az útvonal alakját rögzítő pontok (pl. a körgyűrűn kerülő szakasz), hogy a személyautós navigáció ne vágjon át a városon
+  let gFrom = 0;
+  for (const p of r.guides ?? []) {
+    const i = nearestIndex(g, p, gFrom);
+    gFrom = i;
+    cands.push({ i, prio: 3, p: { lat: g[i][1], lon: g[i][0], stop: false } });
+  }
   cands.sort((a, b) => a.i - b.i || a.prio - b.prio);
 
   // hosszú, pont nélküli szakaszokon köztes irányító pontok
@@ -217,6 +224,7 @@ export function driverTrip(r: RouteResult, wps: Waypoint[], points: NavPoint[], 
   for (const c of r.crossings) if (c.used && !c.allowed) warn.push(`⛔ ${c.name}: ${c.reason}`);
   for (const c of r.crossings) if (!c.used && !c.allowed && c.distKm < 15) warn.push(`🛂 ${c.name}: NE ezen az átkelőn menj – ${c.reason}`);
   for (const z of r.noGo) warn.push(`⛔ Az útvonal ${Math.round(z.km)} km-t halad itt: ${z.name}.`);
+  for (const a of r.alerts ?? []) if (a.severity !== "info") warn.push(`${a.severity === "danger" ? "🚫" : "⚠️"} ${a.title}. ${a.text}`);
   for (const x of r.warnings) if (x.severity !== "info") warn.push(`${x.severity === "danger" ? "🚫" : "⚠️"} ${x.text}`);
   return {
     t: `${short(stops[0]?.label ?? "Indulás")} → ${short(stops[stops.length - 1]?.label ?? "Érkezés")}`,
@@ -226,7 +234,7 @@ export function driverTrip(r: RouteResult, wps: Waypoint[], points: NavPoint[], 
     driveMin: Math.round(r.drivingMin),
     p: points,
     s: r.stops.map((s) => ({ k: s.kind, time: s.time, km: Math.round(s.km), place: s.place, country: s.country })),
-    w: warn.slice(0, 12),
+    w: warn.slice(0, 14),
     f: r.ferries.map((f) => ({ name: f.name, from: f.from, to: f.to })),
     g: encodePolyline(simplify(r.geometry, 0.0003, 900), 5),
     ...compactFly(r),

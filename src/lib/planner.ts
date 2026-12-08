@@ -4,17 +4,19 @@ import { TOLL_RULES, fixedFee, isTolledFor, rateClassFor, ratePerKm } from "./to
 import { SPECIALS, specialFee } from "./specials";
 import { ferryPath, ferryPrice, matchFerry, pathKm, splitByFerries, type FerryLine } from "./ferries";
 import { buildZones, inZone } from "./zones";
-import { activeCrossings, crossingAllowed, nearestOnLine, passesKm } from "./crossings";
+import { activeCrossings, cargoOf, crossingAllowed, nearestOnLine, passesKm } from "./crossings";
 import { waypointCountries } from "./wpcountry";
 import { chunkLong } from "./longroute";
 import { applyPlan, autoPlan } from "./schedule";
 import { buildSections, truckSpeed, type SignAt } from "./sections";
 import { DEFAULT_COSTS } from "./presets";
+import { routeAlerts } from "./restrictions";
+import { simplify } from "./navlinks";
 import {
   routeRequest, traceEdges, type Excl, type VLeg, type VTrip,
 } from "./valhalla";
 import type {
-  BorderCrossing, CountryLeg, CrossingUse, FerryLeg, LngLat, RouteRequest, RouteResult, TimeProfile, TollBreakdownItem, SpecialItem,
+  BorderCrossing, CountryLeg, CrossingUse, FerryLeg, LngLat, RouteRequest, RouteResult, RouteVisit, TimeProfile, TollBreakdownItem, SpecialItem,
 } from "./types";
 
 interface EdgeLike {
@@ -37,6 +39,9 @@ interface EdgeLike {
   /** a routing-szerver éle sebessége és a kihelyezett korlát (km/h) */
   speed?: number;
   limit?: number;
+  /** OSM út-azonosító és beépítettség (a korlátozás-figyelmeztetésekhez) */
+  wayId?: number;
+  density?: number;
 }
 
 /** Közel egymás melletti pontok ritkítása a térképes megjelenítéshez (~12 m). */
@@ -163,7 +168,7 @@ async function legEdges(
         const cc = ai !== undefined ? admins[ai]?.country_code : undefined;
         const ferry = e.use === "ferry" || e.use === "rail-ferry";
         edges.push({
-          ferry, km: e.length * k, toll: !!e.toll, roadClass: e.road_class, use: e.use, speed: e.speed, limit: typeof e.speed_limit === "number" ? e.speed_limit : undefined, name: refName(e.names), names: e.names, cc: cc || undefined,
+          ferry, km: e.length * k, toll: !!e.toll, roadClass: e.road_class, use: e.use, speed: e.speed, limit: typeof e.speed_limit === "number" ? e.speed_limit : undefined, wayId: e.way_id, density: e.density, name: refName(e.names), names: e.names, cc: cc || undefined,
           a: sh[e.begin_shape_index], b: sh[e.end_shape_index],
           i0: c.from + e.begin_shape_index, i1: c.from + e.end_shape_index,
         });
@@ -197,6 +202,7 @@ async function analyse(parts: Part[], req: RouteRequest, id: number, unavoidable
   const { vehicle: v, costs: c0, options: o } = req;
   const c = { ...DEFAULT_COSTS, ...c0 };
   const depMs = Date.parse(`${o.departure}:00Z`);
+  const tAn = Date.now();
 
   // --- geometria + élek ---
   const fullCoords: LngLat[] = [];
@@ -483,6 +489,40 @@ async function analyse(parts: Part[], req: RouteRequest, id: number, unavoidable
   }
   crossings.sort((a, b) => Number(b.used && !b.allowed) - Number(a.used && !a.allowed) || Number(b.used) - Number(a.used) || a.distKm - b.distKm);
 
+  // --- a megállók helye az útvonalon (megállási idők, figyelmeztetések) ---
+  const stopVisits: RouteVisit[] = [];
+  const stopIdx: number[] = [];
+  {
+    const stops = req.waypoints.map((w, k) => ({ w, k })).filter(({ w }) => !w.via && !w.ferry && !w.gate && w.split === undefined);
+    let from = 0;
+    stops.forEach(({ w, k }, n) => {
+      let i = n === 0 ? 0 : n === stops.length - 1 ? fullCoords.length - 1 : from;
+      if (n > 0 && n < stops.length - 1) {
+        let bd = Infinity;
+        for (let j = from; j < fullCoords.length; j++) {
+          const d = (fullCoords[j][0] - w.lon) ** 2 + (fullCoords[j][1] - w.lat) ** 2;
+          if (d < bd) { bd = d; i = j; }
+        }
+      }
+      from = i;
+      stopIdx.push(i);
+      stopVisits.push({ n, f: fAt(i), label: w.label.split(/[—,]/)[0].trim(), cargo: cargoOf(w, k, req.waypoints.length) });
+    });
+  }
+
+  // --- engedélyköteles / korlátozott szakaszok ---
+  const tAl = Date.now();
+  const alerts = await routeAlerts(
+    edges, fullCoords, fAt,
+    stopVisits.map((x, n) => ({ p: fullCoords[stopIdx[n]], label: x.label, i: stopIdx[n] })),
+    v, o,
+  ).catch(() => []);
+  if (process.env.ROUTER_DEBUG === "1") console.log(`[plan] alerts ${Date.now() - tAl} ms; élek eddig ${tAl - tAn} ms`);
+
+  // --- irányító pontok a navigációs apphoz: az útvonal „alakját” rögzítő pontok (~6 km tűréssel),
+  //     így a személyautós navigáció sem vág át a városon ott, ahol a kamion a körgyűrűn kerül ---
+  const guides = simplify(fullCoords, 0.075, 60).slice(1, -1).map(([x, y]) => [+x.toFixed(5), +y.toFixed(5)] as LngLat);
+
   // --- közvetlen költségek (a sofőr és a napi költség a menetrendből jön: applyPlan) ---
   const fuelLiters = (roadKm * v.consumption) / 100;
   const fuelCostEur = fuelLiters * c.fuelPrice;
@@ -520,6 +560,9 @@ async function analyse(parts: Part[], req: RouteRequest, id: number, unavoidable
     tollAccuracy: accuracy,
     maneuvers,
     sections: buildSections(edges, ccs, tolledAt, edgeH, edgeCost, fAt, signs),
+    alerts,
+    visits: stopVisits,
+    guides,
   };
   // alap menetrend (szünetek, pihenők, tilalmak, érkezés) – a kliens ugyanezzel számol újra
   return applyPlan(base, autoPlan(base, o, v.weight), o, v.weight, c);
@@ -543,7 +586,10 @@ export async function blockedCrossings(req: Pick<RouteRequest, "waypoints" | "op
   return cx.all.filter((c) => cx.status.get(c.id)?.allowed === false);
 }
 
-export async function planRoutes(req: RouteRequest): Promise<PlanResult> {
+export async function planRoutes(req0: RouteRequest): Promise<PlanResult> {
+  // a megállási idők a megállók sorrendjében (a menetrend ebből számol)
+  const stopMins = req0.waypoints.filter((w) => !w.via && !w.ferry).map((w) => Math.max(0, Math.min(72 * 60, Number(w.stopMin) || 0)));
+  const req: RouteRequest = { ...req0, options: { ...req0.options, stopMins } };
   const cx = await crossingContext(req);
   const blocked = cx.all.filter((c) => cx.status.get(c.id)?.allowed === false);
   const seg = splitByFerries(req.waypoints);
@@ -563,8 +609,15 @@ export async function planRoutes(req: RouteRequest): Promise<PlanResult> {
     return { routes: [route], exclude: all.flatMap((s) => s.exclude).slice(0, 50) };
   }
   if (!seg.ferries.length) {
+    const tR = Date.now();
     const set = await routeRequest(req.waypoints, req.vehicle, req.options, { blocked });
-    const results = await Promise.all(set.trips.map((t, i) => analyse([{ kind: "road", trip: t }], req, i, set.unavoidable, cx)));
+    if (process.env.ROUTER_DEBUG === "1") console.log(`[plan] routeRequest ${Date.now() - tR} ms, ${set.trips.length} trip`);
+    // az érdemben (15%-nál jobban) lassabb alternatívákat nem elemezzük végig: nem valódi választás, csak lassítja a számítást
+    const fastest = Math.min(...set.trips.map((t) => t.summary.time));
+    const worth = set.trips.filter((t, i) => i === 0 || t.summary.time <= fastest * 1.15).sort((a, b) => a.summary.time - b.summary.time).slice(0, 3);
+    const tA = Date.now();
+    const results = await Promise.all(worth.map((t, i) => analyse([{ kind: "road", trip: t }], req, i, set.unavoidable, cx)));
+    if (process.env.ROUTER_DEBUG === "1") console.log(`[plan] analyse ${Date.now() - tA} ms, ${worth.length} útvonal`);
     // a leggyorsabb (kamionos menetidő-modell szerint) legyen az első
     results.sort((a, b) => a.drivingMin - b.drivingMin);
     return { routes: results.map((r, i) => ({ ...r, id: i })), exclude: set.exclude };

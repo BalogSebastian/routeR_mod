@@ -50,6 +50,8 @@ export default function DriverSend({ route, waypoints, departure }: Props) {
   const [link, setLink] = useState<{ id: string; enc: string } | null>(null);
   const [driver, setDriver] = useState("");
   const [tracked, setTracked] = useState<"" | "ok" | "error">("");
+  /** a szerveren már regisztrált link azonosítója: ettől kezdve rövid linkek mennek az üzenetbe */
+  const [shortId, setShortId] = useState("");
 
   useEffect(() => {
     let alive = true;
@@ -62,6 +64,27 @@ export default function DriverSend({ route, waypoints, departure }: Props) {
     });
     return () => { alive = false; };
   }, [trip]);
+
+  // a link előre regisztrálódik (csatorna nélkül még nem látszik a Sofőr-linkek között), így az üzenetbe
+  // rövid címek kerülhetnek; ha ez nem sikerül, a hosszú (önálló) linkek mennek
+  useEffect(() => {
+    if (!link) return;
+    let alive = true;
+    const [from, to] = trip.t.split("→").map((x) => x.trim());
+    const t = setTimeout(() => {
+      void fetch("/api/driver-links", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: link.id, tripName: trip.t, from: from ?? "", to: to ?? "", km: trip.km, dep: trip.dep, arr: trip.arr, d: link.enc }),
+      }).then((r) => { if (alive && r.ok) setShortId(link.id); }).catch(() => {});
+    }, 600);
+    return () => { alive = false; clearTimeout(t); };
+  }, [link, trip]);
+  const short = !!link && shortId === link.id;
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const sendPage = short ? `${origin}/s/${link!.id}` : pageUrl;
+  const sendPlay = short ? `${origin}/s/${link!.id}?play=1` : pageUrl ? `${pageUrl}&play=1` : "";
+  const navUrl = (k: number) => (short ? `${origin}/n/${link!.id}/${k + 1}` : links[k].url);
 
   /** küldéskor a link bekerül a Sofőr-linkek közé (a hálózati hiba a küldést nem akasztja meg) */
   const track = (channel: string) => {
@@ -79,9 +102,10 @@ export default function DriverSend({ route, waypoints, departure }: Props) {
     if (!showQr || !links[0]) return;
     let alive = true;
     // a QR az első navigációs linket tartalmazza: beolvasás után azonnal indul a Google Maps
-    void QRCode.toString(links[0].url, { type: "svg", margin: 1, errorCorrectionLevel: "L" }).then((s) => { if (alive) setQr(s); });
+    void QRCode.toString(navUrl(0), { type: "svg", margin: 1, errorCorrectionLevel: "L" }).then((s) => { if (alive) setQr(s); });
     return () => { alive = false; };
-  }, [showQr, links]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showQr, links, short]);
 
   const text = [
     `🚛 ${trip.t}`,
@@ -89,10 +113,10 @@ export default function DriverSend({ route, waypoints, departure }: Props) {
     ...trip.w.slice(0, 4),
     "",
     links.length > 1 ? "▶ Navigáció (Google Maps) – a szakaszokat sorban nyisd meg:" : "▶ Navigáció (Google Maps):",
-    ...links.map((l) => (links.length > 1 ? `${l.label} (${l.from} → ${l.to}): ${l.url}` : l.url)),
+    ...links.map((l, k) => (links.length > 1 ? `${l.label} (${l.from} → ${l.to}): ${navUrl(k)}` : navUrl(k))),
     "",
-    pageUrl ? `🎬 Útvonal-lejátszás (videó): ${pageUrl}&play=1` : "",
-    pageUrl ? `Részletek, pihenők, Waze / OsmAnd: ${pageUrl}` : "",
+    sendPlay ? `🎬 Útvonal-lejátszás (videó): ${sendPlay}` : "",
+    sendPage ? `Részletek, pihenők, helymegosztás, Waze / OsmAnd: ${sendPage}` : "",
   ].filter((x, i, a) => x !== "" || (a[i - 1] ?? "") !== "").join("\n");
 
   const share = async () => {
@@ -135,8 +159,8 @@ export default function DriverSend({ route, waypoints, departure }: Props) {
         ))}
       </div>
       <div className="mt-2 flex flex-wrap gap-2 text-xs">
-        {pageUrl && <a className="chip" href={pageUrl} target="_blank" rel="noreferrer">👁 Sofőr-oldal</a>}
-        {pageUrl && <a className="chip" href={`${pageUrl}&play=1`} target="_blank" rel="noreferrer">🎬 Videó megnyitása</a>}
+        {sendPage && <a className="chip" href={sendPage} target="_blank" rel="noreferrer">👁 Sofőr-oldal</a>}
+        {sendPlay && <a className="chip" href={sendPlay} target="_blank" rel="noreferrer">🎬 Videó megnyitása</a>}
         <button className="chip" onClick={() => setShowQr((s) => !s)}>{showQr ? "QR elrejtése" : "▦ QR-kód"}</button>
         <button className="chip" onClick={() => download("utvonal-osmand.gpx", gpxFor(trip.t, points, simplify(route.geometry, 0.00015, 6000)), "application/gpx+xml")}>GPX (OsmAnd)</button>
       </div>

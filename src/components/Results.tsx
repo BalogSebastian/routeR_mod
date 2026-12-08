@@ -67,7 +67,13 @@ function csv(r: RouteResult, c: CostInputs) {
   return rows.map((row) => row.join(";")).join("\n");
 }
 
-const KIND: Record<string, string> = { break: "☕ 45 perc szünet", rest: "🌙 Napi pihenő", wait: "⏳ Várakozás", ferry: "⛴ Komp / vasút" };
+const KIND: Record<string, string> = { break: "☕ 45 perc szünet", rest: "🌙 Napi pihenő", wait: "⏳ Várakozás", ferry: "⛴ Komp / vasút", dwell: "📦 Megállás" };
+const ALERT_ICON: Record<string, string> = { city: "🏙", destination: "🚧", weight: "⚖️", height: "↕️", width: "↔️", length: "📏", axle: "⚖️", hazmat: "☣️", noaccess: "⛔", urban: "🏘" };
+const ALERT_TONE: Record<string, string> = {
+  danger: "border-red-300 bg-red-50 text-red-900 dark:border-red-800 dark:bg-red-950/50 dark:text-red-200",
+  warn: "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200",
+  info: "border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300",
+};
 
 function Results({ routes, selected, onSelect, costs, onAddStop, onRemoveStop, onResetStops, edited, onSnapParking, parkStatus, waypoints, departure, activeSection, onSectionHover, onSectionFocus }: Props) {
   const [showSteps, setShowSteps] = useState(false);
@@ -120,6 +126,19 @@ function Results({ routes, selected, onSelect, costs, onAddStop, onRemoveStop, o
         </div>
       )}
 
+      {(r.alerts?.length ?? 0) > 0 && (
+        <section className="space-y-1.5">
+          <h3 className="h3">Engedélyköteles / korlátozott szakaszok</h3>
+          {r.alerts!.map((a, i) => (
+            <div key={i} className={`rounded-lg border px-3 py-2 text-sm ${ALERT_TONE[a.severity]}`}>
+              <div className="font-semibold">{ALERT_ICON[a.kind] ?? "⚠️"} {a.title}</div>
+              <div className="mt-0.5 text-xs opacity-90">{a.text}</div>
+            </div>
+          ))}
+          <p className="text-xs text-slate-500">Az útvonalat mindig megtervezzük; a jelölt szakaszokra behajtási engedély kellhet, vagy tilos lehet a behajtás. A jelzések a térképen ⚠ jelölővel is látszanak. A helyi táblák és az engedély feltételei az irányadók.</p>
+        </section>
+      )}
+
       {r.crossings.some((c) => c.used && !c.allowed) && (
         <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900 dark:border-red-800 dark:bg-red-950/50 dark:text-red-200">
           {r.crossings.filter((c) => c.used && !c.allowed).map((c) => (
@@ -131,7 +150,7 @@ function Results({ routes, selected, onSelect, costs, onAddStop, onRemoveStop, o
       <section className="grid grid-cols-2 gap-2">
         <Fact k="Távolság (közúton)" v={km(r.roadKm)} sub={r.ferries.length ? `+ ${km(r.distanceKm - r.roadKm)} komp / vasút` : `ebből díjköteles ${km(r.tollKm)}`} />
         <Fact k="Útdíj (nettó)" v={eur2(r.tollTotalEur)} sub={`${huf(r.tollTotalEur * costs.eurHuf)} · ${r.tollKm > 0 ? eur2(r.tollTotalEur / Math.max(r.tollKm, 1)) + "/díjas km" : ""}`} accent />
-        <Fact k="Várható érkezés" v={dt(r.schedule.arrival)} sub={r.schedule.arrivalLocal ? `helyi idő: ${dt(r.schedule.arrivalLocal)}` : `${r.schedule.totalH.toFixed(1)} óra az indulástól`} />
+        <Fact k="Várható érkezés" v={dt(r.schedule.arrival)} sub={r.schedule.finish ? `végzés (megállási idővel): ${dt(r.schedule.finish)}` : r.schedule.arrivalLocal ? `helyi idő: ${dt(r.schedule.arrivalLocal)}` : `${r.schedule.totalH.toFixed(1)} óra az indulástól`} />
         <Fact k="Útdíj-pontosság" v={`~${Math.min(99, Math.round(r.tollConfidence * 100))}%`} sub={r.tollConfidence >= 0.95 ? "hivatalos 2026-os tarifák" : "részben becsült tarifák"} good={r.tollConfidence >= 0.95} />
       </section>
 
@@ -286,7 +305,7 @@ function Results({ routes, selected, onSelect, costs, onAddStop, onRemoveStop, o
         <p className="mb-2 text-xs text-slate-500">Az automatikus terv a legkorábbi jogszerű érkezést adja (4,5 óránként 45 perc, napi 9 – hetente 2× 10 – óra vezetés, 11 – hetente 3× 9 – órás pihenő, a tilalmak kivárásával). Húzd a ☕ / 🌙 jelölőket a térképen: az útvonal mentén csúsztatva csak a menetrend számolódik újra; ha egy másik városba engeded el, ott köztes pont lesz, és az útvonal is újraszámolódik rajta át.</p>
         <ul className="space-y-1 text-sm">
           {r.stops.map((st) => (
-            <li key={st.id} className={`rounded-lg px-3 py-1.5 ${st.warn ? "bg-red-50 dark:bg-red-950/40" : st.kind === "wait" ? "bg-amber-50 dark:bg-amber-950/30" : st.kind === "ferry" ? "bg-teal-50 dark:bg-teal-950/30" : "bg-slate-50 dark:bg-slate-800/60"}`}>
+            <li key={st.id} className={`rounded-lg px-3 py-1.5 ${st.warn ? "bg-red-50 dark:bg-red-950/40" : st.kind === "wait" ? "bg-amber-50 dark:bg-amber-950/30" : st.kind === "ferry" ? "bg-teal-50 dark:bg-teal-950/30" : st.kind === "dwell" ? "bg-sky-50 dark:bg-sky-950/30" : "bg-slate-50 dark:bg-slate-800/60"}`}>
               <div className="flex items-center justify-between gap-2">
                 <span>{KIND[st.kind]}{st.kind !== "break" && st.durH ? ` (${dur(st.durH * 60)})` : ""}{st.anchored ? " 📍" : ""} · {st.day}. nap · {flag(st.country)} ~{Math.round(st.km)}. km</span>
                 <span className="flex items-center gap-2">

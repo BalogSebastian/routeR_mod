@@ -1,3 +1,4 @@
+import { COUNTRY_NAMES } from "../country-names";
 /**
  * Geokódolás két ingyenes, OSM-alapú forrással.
  * A Photon (komoot) az elsődleges; ha nem válaszol HEDGE_MS alatt (vagy hibát ad),
@@ -40,10 +41,22 @@ async function nomSlot(signal: AbortSignal) {
   }
 }
 
-function label(line1: (string | undefined | null)[], line2: (string | undefined | null)[]) {
-  const a = line1.filter(Boolean).join(", ");
-  const b = line2.filter(Boolean).join(", ");
-  return [a, b].filter(Boolean).join(" — ");
+/**
+ * Címforma: „irányítószám város, utca házszám, ország” – a fuvarozásban megszokott sorrend
+ * (pl. „4400 Nyíregyháza, Petőfi utca 12, Magyarország”). Cég / hely neve elöl, gondolatjellel.
+ */
+function address(o: { name?: string | null; street?: string | null; house?: string | null; postcode?: string | null; city?: string | null; region?: string | null; cc?: string | null; country?: string | null }) {
+  const street = o.street ? `${o.street}${o.house ? " " + o.house : ""}` : null;
+  const city = o.city || (!o.street && o.name) || null;
+  const place = [o.postcode, city].filter(Boolean).join(" ");
+  const country = (o.cc && COUNTRY_NAMES[o.cc.toUpperCase()]) || o.country;
+  const line = [place || null, street, !city && !o.postcode ? o.region : null, country].filter(Boolean).join(", ");
+  const name = o.name && o.name !== city && o.name !== o.street && o.name !== o.postcode ? o.name : null;
+  return name ? `${name} — ${line}` : line;
+}
+function dedupe(xs: GeoResult[]): GeoResult[] {
+  const seen = new Set<string>();
+  return xs.filter((x) => { const k = x.label.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
 /* ---------- Photon ---------- */
@@ -52,10 +65,7 @@ function fromPhoton(features: PhotonFeature[]): GeoResult[] {
   return features.map((f) => {
     const p = f.properties;
     return {
-      label: label(
-        [p.name, p.street && `${p.street}${p.housenumber ? " " + p.housenumber : ""}`],
-        [p.postcode, p.city && p.city !== p.name ? p.city : null, p.state, p.country],
-      ),
+      label: address({ name: p.name, street: p.street, house: p.housenumber, postcode: p.postcode, city: p.city || p.district || p.locality, region: p.state, cc: p.countrycode, country: p.country }),
       lon: f.geometry.coordinates[0],
       lat: f.geometry.coordinates[1],
       cc: p.countrycode?.toUpperCase(),
@@ -66,7 +76,7 @@ async function photon(url: string, signal: AbortSignal): Promise<GeoResult[]> {
   const r = await fetch(url, { headers: { "User-Agent": UA }, signal });
   if (!r.ok) throw new Error(`photon ${r.status}`);
   const j = (await r.json()) as { features?: PhotonFeature[] };
-  return fromPhoton(j.features ?? []);
+  return dedupe(fromPhoton(j.features ?? []).filter((x) => x.label));
 }
 
 /* ---------- Nominatim ---------- */
@@ -78,19 +88,18 @@ function fromNominatim(items: NomItem[]): GeoResult[] {
   return items.map((it) => {
     const a = it.address ?? {};
     const city = a.city || a.town || a.village || a.municipality || a.hamlet;
-    const street = a.road && `${a.road}${a.house_number ? " " + a.house_number : ""}`;
     const name = it.name && it.name !== a.road && it.name !== city ? it.name : null;
-    let l = label([name, street], [a.postcode, city, a.county && !city ? a.county : null, a.state, a.country]);
+    let l = address({ name, street: a.road, house: a.house_number, postcode: a.postcode, city, region: a.county || a.state, cc: a.country_code, country: a.country });
     if (!l) l = it.display_name ?? "";
     return { label: l, lon: +it.lon, lat: +it.lat, cc: a.country_code?.toUpperCase() };
   }).filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lon) && x.label);
 }
 async function nominatim(url: string, signal: AbortSignal): Promise<GeoResult[]> {
   await nomSlot(signal);
-  const r = await fetch(url, { headers: { "User-Agent": UA, "Accept-Language": "en" }, signal });
+  const r = await fetch(url, { headers: { "User-Agent": UA, "Accept-Language": "hu,en" }, signal });
   if (!r.ok) throw new Error(`nominatim ${r.status}`);
   const j = (await r.json()) as NomItem[] | NomItem | { error?: string };
-  if (Array.isArray(j)) return fromNominatim(j);
+  if (Array.isArray(j)) return dedupe(fromNominatim(j));
   if ("lat" in j) return fromNominatim([j as NomItem]);
   return [];
 }
@@ -134,11 +143,17 @@ export async function geocodeSearch(q: string): Promise<GeoResult[]> {
   if (hit) return hit;
   const enc = encodeURIComponent(q);
   const v = await race(
-    (s) => photon(`https://photon.komoot.io/api/?q=${enc}&limit=6&lang=en`, s),
+    (s) => photon(`https://photon.komoot.io/api/?q=${enc}&limit=8`, s),
     (s) => nominatim(`https://nominatim.openstreetmap.org/search?q=${enc}&format=jsonv2&addressdetails=1&limit=6`, s),
   );
-  remember(key, v);
-  return v;
+  // házszámos keresésnél a tiszta cím kerül előre (az ugyanott lévő cégek / helyek utána), legfeljebb 7 találat
+  const plain = v.filter((x) => !x.label.includes(" — "));
+  const named = v.filter((x) => x.label.includes(" — "));
+  // ha a címen csak cégek / helyek vannak, a puszta cím is választható (az első ilyen találat helyén)
+  if (/\d/.test(q) && !plain.length && named.length) plain.push({ ...named[0], label: named[0].label.split(" — ").slice(1).join(" — ") });
+  const out = (/\d/.test(q) ? [...plain, ...named] : v).slice(0, 7);
+  remember(key, out);
+  return out;
 }
 
 export async function geocodeReverse(lat: number, lon: number, placeOnly = false): Promise<GeoResult[]> {
@@ -146,7 +161,7 @@ export async function geocodeReverse(lat: number, lon: number, placeOnly = false
   const hit = cached(key);
   if (hit) return hit;
   const v = await race(
-    (s) => photon(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&lang=en${placeOnly ? "&layer=city&layer=locality" : ""}`, s),
+    (s) => photon(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}${placeOnly ? "&layer=city&layer=locality" : ""}`, s),
     (s) => nominatim(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=jsonv2&addressdetails=1&zoom=${placeOnly ? 10 : 18}`, s),
   );
   remember(key, v);

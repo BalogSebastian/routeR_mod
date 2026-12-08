@@ -39,7 +39,7 @@ type Row =
   | { t: "border"; from: string; to: string; time: string }
   | { t: "day"; date: string };
 
-const STOP_LABEL: Record<string, string> = { break: "☕ 45 perc szünet", rest: "🌙 Napi pihenő", wait: "⏳ Várakozás (tilalom)", ferry: "⛴ Komp / vasút beszállás" };
+const STOP_LABEL: Record<string, string> = { break: "☕ 45 perc szünet", rest: "🌙 Napi pihenő", wait: "⏳ Várakozás (tilalom)", ferry: "⛴ Komp / vasút beszállás", dwell: "📦 Megállás" };
 
 /** Az útvonal időrendben: melyik úton hány órakor, hány km-en át, a szünetekkel és a határátlépésekkel. */
 export default function RouteTimeline({ route, onHover, onFocus, active }: Props) {

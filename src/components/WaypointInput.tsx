@@ -20,6 +20,9 @@ interface Props {
   /** rakodás ezen a ponton (csak megállóknál) */
   cargo?: CargoKind;
   onCargo?: (k: CargoKind) => void;
+  /** megállási idő ezen a ponton (perc) – rakodás, tankolás, várakozás */
+  stopMin?: number;
+  onStopMin?: (min: number | undefined) => void;
 }
 
 const CARGO_OPTS: [CargoKind, string, string][] = [
@@ -29,8 +32,17 @@ const CARGO_OPTS: [CargoKind, string, string][] = [
   ["none", "– Nincs", "Nincs rakodás (pl. parkoló, telephely)"],
 ];
 
-export default function WaypointInput({ badge, badgeClass, placeholder, value, picking, onChange, onPickToggle, onRemove, cargo, onCargo }: Props) {
+export default function WaypointInput({ badge, badgeClass, placeholder, value, picking, onChange, onPickToggle, onRemove, cargo, onCargo, stopMin, onStopMin }: Props) {
   const [text, setText] = useState(value?.label ?? "");
+  /** a billentyűzettel kijelölt találat */
+  const [active, setActive] = useState(-1);
+  // a mező nem épül újra törléskor / gépeléskor (a kurzor a mezőben marad); a kívülről érkező
+  // változást (térképi kijelölés, húzás, betöltött fuvar, törlés) a szövegbe átvezetjük
+  const [seenLabel, setSeenLabel] = useState(value?.label);
+  if (value?.label !== seenLabel) {
+    setSeenLabel(value?.label);
+    setText(value?.label ?? "");
+  }
   const [results, setResults] = useState<Result[]>([]);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -59,6 +71,12 @@ export default function WaypointInput({ badge, badgeClass, placeholder, value, p
     onChange({ lat: p.lat, lon: p.lon, label: `${p.name} — ${p.label}` });
   };
 
+  const pickResult = (r: Result) => {
+    setText(r.label);
+    setOpen(false);
+    onChange({ lat: r.lat, lon: r.lon, label: r.label });
+  };
+
   const saveCurrent = async () => {
     if (!value || saving) return;
     const name = window.prompt("Mentés a Helyeim közé. Név (pl. ügyfél vagy telephely neve):", value.label.split(/[—,]/)[0].trim())?.trim();
@@ -72,7 +90,9 @@ export default function WaypointInput({ badge, badgeClass, placeholder, value, p
 
   const search = (q: string) => {
     setText(q);
-    if (value) onChange(null);
+    setActive(-1);
+    // saját gépelés: a pont megszűnik, de a beírt szöveg marad
+    if (value) { setSeenLabel(undefined); onChange(null); }
     if (timer.current) clearTimeout(timer.current);
     ctrl.current?.abort();
     if (q.trim().length < 2) { setResults([]); setOpen(places.length > 0); return; }
@@ -98,6 +118,20 @@ export default function WaypointInput({ badge, badgeClass, placeholder, value, p
           onChange={(e) => search(e.target.value)}
           onFocus={() => !value && (results.length > 0 || places.length > 0) && setOpen(true)}
           onBlur={() => setTimeout(() => setOpen(false), 150)}
+          onKeyDown={(e) => {
+            const n = placeHits.length + results.length;
+            if (e.key === "Escape") { setOpen(false); return; }
+            if (!open || !n) return;
+            if (e.key === "ArrowDown") { e.preventDefault(); setActive((a) => (a + 1) % n); }
+            else if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => (a <= 0 ? n - 1 : a - 1)); }
+            else if (e.key === "Enter") {
+              e.preventDefault();
+              const k = active < 0 ? 0 : active;
+              if (k < placeHits.length) pickPlace(placeHits[k]);
+              else pickResult(results[k - placeHits.length]);
+            }
+          }}
+          autoComplete="off"
           placeholder={placeholder}
           className={`field w-full pr-8 ${value ? "!border-black/60 !bg-[#00ff9d]/[0.08] dark:!bg-emerald-950/20" : ""}`}
         />
@@ -109,9 +143,9 @@ export default function WaypointInput({ badge, badgeClass, placeholder, value, p
         {open && (placeHits.length > 0 || results.length > 0) && (
           <ul className="absolute z-20 mt-1 max-h-72 w-full overflow-auto rounded-none border-2 border-black bg-white text-sm shadow-[5px_5px_0_0_#00ff9d] dark:border-slate-700 dark:bg-slate-800">
             {placeHits.length > 0 && <li className="bg-black px-3 py-1 font-mono text-[9.5px] font-bold uppercase tracking-[0.2em] text-[#00ff9d]">Helyeim</li>}
-            {placeHits.map((p) => (
+            {placeHits.map((p, k) => (
               <li key={p.id}>
-                <button type="button" className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-[#00ff9d] dark:hover:bg-slate-700" onMouseDown={(e) => { e.preventDefault(); pickPlace(p); }}>
+                <button type="button" className={`flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-[#00ff9d] dark:hover:bg-slate-700 ${active === k ? "bg-[#00ff9d] dark:bg-slate-700" : ""}`} onMouseDown={(e) => { e.preventDefault(); pickPlace(p); }}>
                   <span className="text-[14px] leading-5">{placeIcon(p.kind)}</span>
                   <span className="min-w-0">
                     <span className="block font-bold">{p.name}</span>
@@ -125,15 +159,12 @@ export default function WaypointInput({ badge, badgeClass, placeholder, value, p
               <li key={i}>
                 <button
                   type="button"
-                  className="block w-full px-3 py-2 text-left hover:bg-[#00ff9d] dark:hover:bg-slate-700"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    setText(r.label);
-                    setOpen(false);
-                    onChange({ lat: r.lat, lon: r.lon, label: r.label });
-                  }}
+                  className={`block w-full px-3 py-2 text-left hover:bg-[#00ff9d] dark:hover:bg-slate-700 ${active === placeHits.length + i ? "bg-[#00ff9d] dark:bg-slate-700" : ""}`}
+                  onMouseDown={(e) => { e.preventDefault(); pickResult(r); }}
                 >
-                  {r.label}
+                  {r.label.includes(" — ") ? (
+                    <><span className="block font-bold">{r.label.split(" — ")[0]}</span><span className="block text-[11.5px] text-black/55 dark:text-slate-400">{r.label.split(" — ").slice(1).join(" — ")}</span></>
+                  ) : r.label}
                 </button>
               </li>
             ))}
@@ -149,6 +180,16 @@ export default function WaypointInput({ badge, badgeClass, placeholder, value, p
         >
           {CARGO_OPTS.map(([k, short, long]) => <option key={k} value={k} title={long}>{short}</option>)}
         </select>
+      )}
+      {cargo && onStopMin && (
+        <input
+          type="number" inputMode="numeric" min={0} max={4320} step={5}
+          value={stopMin || ""}
+          onChange={(e) => { const n = Math.round(Number(e.target.value)); onStopMin(Number.isFinite(n) && n > 0 ? Math.min(4320, n) : undefined); }}
+          placeholder="perc"
+          title="Megállási idő ezen a ponton, percben (rakodás, tankolás, várakozás). Beleszámít az érkezésbe és a vezetési időkbe."
+          className="field h-[34px] w-[52px] shrink-0 !px-1.5 !py-0 !text-[11px]"
+        />
       )}
       <button
         type="button"

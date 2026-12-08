@@ -148,6 +148,15 @@ export default function DriverLinks({ initial }: { initial: DriverLinkItem[] }) 
                     {l.dep && <span>indulás {dt(l.dep)}</span>}
                     {l.channel && <span className="bg-black/[0.06] px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide text-black/60">{CHANNEL_LABEL[l.channel] ?? l.channel}</span>}
                     {opened && l.firstOpenedAt && <span className="font-mono text-[11px] text-black/40">először: {ago(l.firstOpenedAt, now)}</span>}
+                    {l.pos && (
+                      <a
+                        href={`https://www.google.com/maps?q=${l.pos.lat},${l.pos.lon}`} target="_blank" rel="noreferrer"
+                        title={`A sofőr utolsó megosztott helyzete${l.pos.acc ? ` (±${l.pos.acc} m)` : ""}`}
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 font-mono text-[10.5px] font-bold uppercase tracking-wide ${now - l.pos.t < 10 * 60_000 ? "bg-[#00ff9d] text-black" : "bg-black/[0.06] text-black/60"} hover:underline`}
+                      >
+                        📍 helyzet: {ago(new Date(l.pos.t).toISOString(), now)}{l.pos.spd !== undefined && l.pos.spd > 1 ? ` · ${Math.round(l.pos.spd * 3.6)} km/h` : ""} ↗
+                      </a>
+                    )}
                   </div>
                 </div>
                 {/* műveletek */}

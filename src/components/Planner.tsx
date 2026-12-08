@@ -284,7 +284,12 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
     } catch { /* marad a koordináta */ }
   }, []);
 
-  const sched = useMemo(() => ({ departure: options.departure, flexRules: options.flexRules, waitBans: options.waitBans }), [options.departure, options.flexRules, options.waitBans]);
+  // megállási idők a megállók sorrendjében – módosításkor csak a menetrend számolódik újra, az útvonal nem
+  const stopMinsKey = waypoints.filter((w) => w && !w.via && !w.ferry).map((w) => w?.stopMin || 0).join(",");
+  const sched = useMemo(
+    () => ({ departure: options.departure, flexRules: options.flexRules, waitBans: options.waitBans, stopMins: stopMinsKey.split(",").map(Number) }),
+    [options.departure, options.flexRules, options.waitBans, stopMinsKey],
+  );
   // gépelés közben a költség-újraszámolás nem akasztja meg a beviteli mezőket
   const dWeight = useDeferredValue(vehicle.weight);
   const dCosts = useDeferredValue(costs);
@@ -630,7 +635,7 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
     }
     const body = {
       name,
-      waypoints: routeWps.map((w) => ({ lat: w.lat, lon: w.lon, label: w.label, ...(w.via ? { via: true } : {}), ...(w.ferry ? { ferry: w.ferry } : {}), ...(w.cargo ? { cargo: w.cargo } : {}) })),
+      waypoints: routeWps.map((w) => ({ lat: w.lat, lon: w.lon, label: w.label, ...(w.via ? { via: true } : {}), ...(w.ferry ? { ferry: w.ferry } : {}), ...(w.cargo ? { cargo: w.cargo } : {}), ...(waypoints.find((x) => x && x.lat === w.lat && x.lon === w.lon)?.stopMin ? { stopMin: waypoints.find((x) => x && x.lat === w.lat && x.lon === w.lon)!.stopMin } : {}) })),
       vehicle,
       options: { avoidTolls: options.avoidTolls, avoidHighways: options.avoidHighways, flexRules: options.flexRules, waitBans: options.waitBans, departure: options.departure },
       summary: {
@@ -695,7 +700,7 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
                 const last = i === waypoints.length - 1;
                 return (
                   <WaypointInput
-                    key={`${i}-${waypoints.length}-${w?.label ?? ""}`}
+                    key={`${i}-${waypoints.length}`}
                     badge={w?.ferry ? (w.label.startsWith("🚆") ? "🚆" : "⛴") : first ? "A" : last ? "B" : w?.via ? "↝" : String(i)}
                     badgeClass={w?.ferry ? "bg-teal-600" : first ? "bg-emerald-500" : last ? "bg-rose-500" : "bg-slate-500"}
                     placeholder={first ? "Indulás (város, cím…)" : last ? "Érkezés" : w?.via ? "Áthaladási pont" : "Köztes pont"}
@@ -705,6 +710,8 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
                     onPickToggle={() => { setCrossPick(false); setPickIdx(pickIdx === i ? null : i); }}
                     cargo={w && !w.via && !w.ferry ? (w.cargo ?? (first ? "load" : last ? "unload" : "both")) : undefined}
                     onCargo={(k: CargoKind) => w && setWp(i, { ...w, cargo: k })}
+                    stopMin={w?.stopMin}
+                    onStopMin={(m) => w && setWp(i, { ...w, stopMin: m })}
                     onRemove={!first && !last ? () => (rawRoutes.length && w ? onWaypointRemove(i) : setWaypoints((ws) => ws.filter((_, j) => j !== i))) : undefined}
                   />
                 );

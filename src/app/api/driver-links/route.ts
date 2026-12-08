@@ -2,6 +2,7 @@ import { z } from "zod";
 import { apiError, requireActive } from "@/lib/server/auth";
 import { getDb } from "@/lib/server/models";
 import { rateLimit } from "@/lib/server/ratelimit";
+import { trackModel } from "@/lib/server/track-model";
 import { LINK_ID, type DriverLinkItem } from "@/lib/app-data";
 
 const MAX_D = 200_000;
@@ -24,12 +25,17 @@ export async function GET() {
   try {
     const u = await requireActive();
     const { DriverLink } = await getDb();
-    const rows = await DriverLink.find({ userId: u._id }).sort({ sentAt: -1 }).limit(300).lean();
+    // csak a ténylegesen elküldött linkek (az előre regisztrált, csatorna nélküli piszkozatok nem)
+    const rows = await DriverLink.find({ userId: u._id, channel: { $exists: true } }).sort({ sentAt: -1 }).limit(300).lean();
+    const Track = await trackModel();
+    const tracks = rows.length ? await Track.find({ _id: { $in: rows.map((r) => r._id) } }).select("last").lean() : [];
+    const pos = new Map(tracks.filter((t) => t.last).map((t) => [t._id, t.last!]));
     const links: DriverLinkItem[] = rows.map((r) => ({
       id: r._id, tripName: r.tripName, from: r.from, to: r.to, km: r.km, dep: r.dep, arr: r.arr, driver: r.driver, channel: r.channel,
       sentAt: new Date(r.sentAt).toISOString(), opens: r.opens ?? 0, d: r.d,
       firstOpenedAt: r.firstOpenedAt ? new Date(r.firstOpenedAt).toISOString() : undefined,
       lastOpenedAt: r.lastOpenedAt ? new Date(r.lastOpenedAt).toISOString() : undefined,
+      pos: pos.get(r._id),
     }));
     return Response.json({ links }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
@@ -41,7 +47,7 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const u = await requireActive();
-    if (!(await rateLimit(`dlink:${u._id}`, 120, 3600)).ok) return Response.json({ error: "Túl sok küldés, próbáld később." }, { status: 429 });
+    if (!(await rateLimit(`dlink:${u._id}`, 600, 3600)).ok) return Response.json({ error: "Túl sok küldés, próbáld később." }, { status: 429 });
     const text = await req.text();
     if (text.length > MAX_D + 4000) return Response.json({ error: "Túl nagy útvonal-adat." }, { status: 413 });
     const b = body.parse(JSON.parse(text || "{}"));

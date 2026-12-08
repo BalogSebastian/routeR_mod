@@ -85,6 +85,8 @@ function supportsWebGL2(): boolean {
   }
 }
 
+const escHtml = (t: string) => t.replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" })[c]!);
+
 export default function MapView({
   waypoints, routes, selected, vehicle, showRestrictions, showParking, onContext, pickMode, onPick, onSelectRoute, onStopMove, onStopDrop, onWaypointDrag, onRouteDrag, onWaypointRemove, keepView,
   zoneCountries, zoneAreas, drawMode, circleKm, onDrawDone, onDrawCancel, onRoutePreview,
@@ -670,8 +672,19 @@ export default function MapView({
     const cum = cumulative(route.geometry);
     const token = ++prefetchToken.current;
     void prefetchNear(route.stops.filter((x) => x.kind === "break" || x.kind === "rest"), token);
+    // engedélyköteles / korlátozott szakaszok jelölői
+    for (const a of route.alerts ?? []) {
+      if (a.severity === "info") continue;
+      const d = document.createElement("div");
+      d.textContent = a.kind === "noaccess" ? "⛔" : "⚠";
+      d.title = `${a.title} – ${a.text}`;
+      const col = a.severity === "danger" ? "#dc2626" : "#d97706";
+      d.style.cssText = `font-size:13px;font-weight:900;line-height:1;width:24px;height:24px;border-radius:6px;background:${a.severity === "danger" ? "#fee2e2" : "#fef3c7"};color:${col};border:2px solid ${col};display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,.45);cursor:pointer`;
+      const pop = new maplibregl.Popup({ offset: 16, maxWidth: "280px" }).setHTML(`<div style="font:600 12.5px system-ui;color:#111">${escHtml(a.title)}</div><div style="font:12px system-ui;color:#444;margin-top:3px">${escHtml(a.text)}</div>`);
+      stopMarkers.current.push(new maplibregl.Marker({ element: d, offset: [-14, -14] }).setLngLat([a.lon, a.lat]).setPopup(pop).addTo(map));
+    }
     for (const st of route.stops) {
-      if (st.kind === "ferry") continue;
+      if (st.kind === "ferry" || st.kind === "dwell") continue;
       const d = document.createElement("div");
       if (st.kind === "wait") {
         d.textContent = "⏳";

@@ -6,6 +6,8 @@ export const LINK_ID = /^[A-Za-z0-9_-]{12,32}$/;
 export interface DriverLinkItem {
   id: string; tripName: string; from: string; to: string; km: number; dep?: string; arr?: string;
   driver?: string; channel?: string; sentAt: string; opens: number; firstOpenedAt?: string; lastOpenedAt?: string; d: string;
+  /** a sofőr utolsó megosztott helyzete (ha bekapcsolta a helymegosztást) */
+  pos?: { lat: number; lon: number; t: number; acc?: number; spd?: number };
 }
 
 export interface SidebarData { pending: number; opened24h: number }

@@ -15,6 +15,10 @@ export interface Waypoint {
   cargo?: CargoKind;
   /** belső: hosszú fuvar darabolási pontja (menetirány, fok) – csak autópályára / gyorsútra illeszthető */
   split?: number;
+  /** belső: városi teherforgalmi övezet kivezető pontja (az övezet azonosítója) */
+  gate?: string;
+  /** a megállás hossza ezen a ponton (perc): rakodás, tankolás, várakozás */
+  stopMin?: number;
 }
 
 export type CargoKind = "load" | "unload" | "both" | "none";
@@ -106,6 +110,8 @@ export interface RouteOptions {
   crossingsOff?: string[];
   /** a már ismert kizárt pontok (No-Go zóna) – a húzás közbeni előnézethez */
   exclude?: { lat: number; lon: number }[];
+  /** a megállók (indulás, köztes megállók, érkezés – sorrendben) megállási ideje percben */
+  stopMins?: number[];
 }
 
 export interface RouteRequest {
@@ -174,7 +180,7 @@ export interface TripStop {
   warn?: string;
   /** az útvonal mentén megtett arány 0..1 */
   f: number;
-  kind: "break" | "rest" | "wait" | "ferry";
+  kind: "break" | "rest" | "wait" | "ferry" | "dwell";
   /** a megálló hossza (óra) */
   durH?: number;
   /** vezetés kezdete óta, óra */
@@ -202,6 +208,35 @@ export interface DriveSchedule {
   waitH: number;
   /** komp / vasút (óra, beszállással) */
   ferryH: number;
+  /** megállási idő a megállóknál (rakodás, tankolás… óra) */
+  dwellH?: number;
+  /** az érkezés utáni lerakás / megállás vége (ISO), ha a célnál van megállási idő */
+  finish?: string;
+}
+
+/**
+ * Figyelmeztetés az útvonal egy szakaszára: városi teherforgalmi övezet, csak célforgalom,
+ * súly- / méretkorlátozás, városon áthaladó szakasz. Az útvonalat megtervezzük, de jelezzük.
+ */
+export interface RouteAlert {
+  kind: "city" | "destination" | "weight" | "height" | "width" | "length" | "axle" | "hazmat" | "noaccess" | "urban";
+  severity: "danger" | "warn" | "info";
+  title: string;
+  text: string;
+  lat: number;
+  lon: number;
+  /** az útvonal mentén megtett arány 0..1 */
+  f: number;
+  km: number;
+}
+
+/** a megállók helye az útvonalon (a megállási időkhöz) */
+export interface RouteVisit {
+  /** a megálló sorszáma (0 = indulás) */
+  n: number;
+  f: number;
+  label: string;
+  cargo: CargoKind;
 }
 
 /** útvonal-arány (0..1) → addig megtett vezetési idő (óra), szakaszonként lineáris */
@@ -268,6 +303,12 @@ export interface RouteResult {
   maneuvers: { text: string; km: number; min: number; street?: string }[];
   /** az útvonal útszakaszokra bontva: melyik úton, mikor, hány km (a térképes kiemeléshez f0/f1) */
   sections: RoadSection[];
+  /** engedélyköteles / korlátozott szakaszok figyelmeztetései */
+  alerts?: RouteAlert[];
+  /** a megállók helye az útvonalon */
+  visits?: RouteVisit[];
+  /** irányító pontok a navigációs apphoz: ahol az útvonal kerül (pl. körgyűrű), hogy a Google ne vágjon át a városon */
+  guides?: LngLat[];
 }
 
 export type RoadClassKey = "motorway" | "trunk" | "primary" | "secondary" | "minor" | "local" | "ferry";
