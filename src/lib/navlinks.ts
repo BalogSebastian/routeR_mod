@@ -8,7 +8,7 @@ import type { CargoKind, LngLat, RouteResult, Waypoint } from "./types";
  * Navigáció a sofőrnek: a kamionos útvonalat ingyenes navigációs appokba visszük át.
  * - Google Maps: a megállók + „irányító” pontok (határátkelők, kompkikötők, saját áthaladási
  *   pontok, hosszú szakaszokon köztes pontok), hogy a Google ne térjen el a kamionos útvonaltól
- *   (pl. ne menjen Svájcon vagy egy lezárt átkelőn át). Linkenként legfeljebb 9 köztes pont,
+ *   (pl. ne menjen Svájcon vagy egy lezárt átkelőn át). Linkenként legfeljebb 7 köztes pont,
  *   ezért hosszú útnál több szakasz-link készül.
  * - Waze: csak egy célpont (megállónként).
  * - OsmAnd (ingyenes, kamion-profillal): GPX, ami pontosan a megtervezett nyomvonalat követi.
@@ -127,10 +127,11 @@ const ll = (p: NavPoint) => `${p.lat},${p.lon}`;
 
 /**
  * Google Maps navigációs linkek (indulás: a sofőr aktuális helyzete). Egy link legfeljebb
- * 9 köztes pontot visz, ezért a pontokat szakaszokra bontjuk; a következő szakasz linkjét
+ * 7 köztes pontot visz (a Google Maps alkalmazás az indulással együtt 10 megállónál többet nem vesz át, és a
+ * többletet a végéről – vagyis épp a lerakási címet – hagyja el; a 7 köztes pont + cél ezen biztosan belül marad), ezért a pontokat szakaszokra bontjuk; a következő szakasz linkjét
  * az előző cél elérésekor kell megnyitni.
  */
-export function googleLinks(points: NavPoint[], perLink = 9): NavLink[] {
+export function googleLinks(points: NavPoint[], perLink = 7): NavLink[] {
   if (points.length < 2) return [];
   const links: NavLink[] = [];
   let k = 0;
