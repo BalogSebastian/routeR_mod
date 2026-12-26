@@ -60,6 +60,9 @@ export interface ITrip {
 
 export interface IResetToken { _id: Types.ObjectId; userId: Types.ObjectId; tokenHash: string; expiresAt: Date }
 
+/** Belépés nélküli hozzáférési link: a token hash-e (a nyers token csak a linkben él). */
+export interface IAccessLink { _id: Types.ObjectId; userId: Types.ObjectId; tokenHash: string; label?: string; createdAt: Date; revokedAt?: Date; lastUsedAt?: Date; uses: number }
+
 /**
  * Sofőrnek elküldött útvonal-link. Az azonosítót a böngésző generálja (a link hash-ében utazik: #d=…&l=<id>),
  * a sofőr-oldal megnyitáskor jelez vissza. A „d” a link útvonal-adata, hogy a diszpécser később újra kimásolhassa.
@@ -156,6 +159,18 @@ const resetSchema = new Schema<IResetToken>({
   expiresAt: { type: Date, required: true, expires: 0 },
 });
 
+const accessLinkSchema = new Schema<IAccessLink>(
+  {
+    userId: { type: Schema.Types.ObjectId, required: true, index: true },
+    tokenHash: { type: String, required: true, unique: true },
+    label: String,
+    revokedAt: Date,
+    lastUsedAt: Date,
+    uses: { type: Number, default: 0 },
+  },
+  { timestamps: { createdAt: true, updatedAt: false } },
+);
+
 const driverLinkSchema = new Schema<IDriverLink>(
   {
     _id: String,
@@ -214,6 +229,7 @@ const nearSchema = new Schema<INearCache>({
 export interface Db {
   Place: Model<IPlace>;
   DriverLink: Model<IDriverLink>;
+  AccessLink: Model<IAccessLink>;
   NearCache: Model<INearCache>;
   MailLog: Model<IMailLog>;
   ResetToken: Model<IResetToken>;
@@ -230,6 +246,7 @@ export async function getDb(): Promise<Db> {
   models = {
     Place: (c.models.Place as Model<IPlace>) ?? c.model<IPlace>("Place", placeSchema, "places"),
     DriverLink: (c.models.DriverLink as Model<IDriverLink>) ?? c.model<IDriverLink>("DriverLink", driverLinkSchema, "driverlinks"),
+    AccessLink: (c.models.AccessLink as Model<IAccessLink>) ?? c.model<IAccessLink>("AccessLink", accessLinkSchema, "accesslinks"),
     NearCache: (c.models.NearCache as Model<INearCache>) ?? c.model<INearCache>("NearCache", nearSchema, "nearcache"),
     MailLog: (c.models.MailLog as Model<IMailLog>) ?? c.model<IMailLog>("MailLog", mailLogSchema, "maillog"),
     ResetToken: (c.models.ResetToken as Model<IResetToken>) ?? c.model<IResetToken>("ResetToken", resetSchema, "resettokens"),

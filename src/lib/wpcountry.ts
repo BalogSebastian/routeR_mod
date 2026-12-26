@@ -15,7 +15,9 @@ function nearBorder([x, y]: LngLat, here: string | null): boolean {
     for (let a = 0; a < 8; a++) {
       const t = (a / 8) * Math.PI * 2;
       const p: LngLat = [x + (Math.cos(t) * km) / (111.32 * k), y + (Math.sin(t) * km) / 110.57];
-      if (countryAt(p) !== here) return true;
+      // a tenger (nincs ország) nem határ: a tengerparti városoknál nem kell a lassú címkeresőhöz fordulni
+      const c = countryAt(p);
+      if (here == null || (c != null && c !== here)) return true;
     }
   }
   return false;

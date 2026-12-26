@@ -1,5 +1,6 @@
 import { inCity, warnedCityZones } from "./cityzones";
 import { locateEdges, type LocatedEdge } from "./valhalla";
+import { MAP_GAPS } from "./mapgaps";
 import type { LngLat, RouteAlert, RouteOptions, Vehicle } from "./types";
 
 /**
@@ -26,7 +27,8 @@ export interface ScanEdge {
 const NEAR_STOP_KM = 8;
 const MAX_NEAR = 140;
 const MAX_FAR = 60;
-const BATCH = 40;
+/** egy kérésben ennyi pont: a nyilvános szerver másodpercenként egy kérést enged, ezért egy nagy kérés a gyors */
+const BATCH = Number(process.env.LOCATE_BATCH) || 200;
 
 const num = (n: number) => n.toLocaleString("hu-HU", { maximumFractionDigits: 1 });
 const kmTxt = (km: number) => (km < 1 ? `${Math.max(50, Math.round((km * 1000) / 50) * 50)} m` : `${num(km)} km`);
@@ -90,6 +92,8 @@ async function scanEdges(edges: ScanEdge[], coords: LngLat[], startKm: number[],
     seen.add(e.wayId);
     const mid = coords[Math.floor((e.i0 + e.i1) / 2)];
     if (!mid) return;
+    // ismert térképhiba (tévesen kamion-tiltott szakasz, amit a tervező áthidal): ott nem figyelmeztetünk
+    if (MAP_GAPS.some((g) => Math.abs(g.at[0] - mid[0]) < 0.04 && Math.abs(g.at[1] - mid[1]) < 0.03)) return;
     const isNear = stopKm.some((k) => Math.abs(k - startKm[ei]) <= NEAR_STOP_KM);
     (isNear ? near : far).push({ ei, wayId: e.wayId, p: mid, near: isNear });
   });

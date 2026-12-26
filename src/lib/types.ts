@@ -6,6 +6,8 @@ export interface Waypoint {
   label: string;
   /** az útvonal húzásával létrejött áthaladási pont (nem megálló) */
   via?: boolean;
+  /** a #CROSS TMS megálló-azonosítója (a CROSS-ból nyitott tervezésnél; lásd lib/crossbridge.ts) */
+  ref?: string;
   /** komp / vasúti járat (a katalógus azonosítója); lat/lon ilyenkor a járat közepe */
   ferry?: string;
   /**

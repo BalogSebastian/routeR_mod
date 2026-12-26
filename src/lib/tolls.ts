@@ -12,7 +12,7 @@ import type { EuroClass, Vehicle } from "./types";
 export type Tier = 0 | 1 | 2 | 3 | 4;
 
 /** árfolyamok (1 EUR = x egység) – a forint a felhasználó beállításából jön */
-export const FX = { CZK: 24.4, PLN: 4.25, RON: 5.08, DKK: 7.46, SEK: 11.1, GBP: 0.86, CHF: 0.94, NOK: 11.6, RSD: 117.2, TRY: 44 };
+export const FX = { CZK: 24.4, PLN: 4.25, RON: 5.08, DKK: 7.46, SEK: 11.1, GBP: 0.86, CHF: 0.94, NOK: 11.6, RSD: 117.2, TRY: 55.2 };
 
 const EURO_IDX: Record<EuroClass, 0 | 1 | 2 | 3> = { euro6: 0, euro5: 1, euro4: 2, older: 3 };
 /** EURO-norma szorzó: [VI, V, IV, III-] */
@@ -24,7 +24,7 @@ export interface TollRule {
   /** egyedi díjfüggvény: EUR / km (nettó) a járműre és az útosztályra */
   rate?: (v: Vehicle, roadClass: string | undefined, eurHuf: number, at: [number, number] | undefined, depMs: number) => number;
   /** egyedi időalapú díj (matrica / Eurovignette / HGV levy), EUR, belépésenként */
-  fixedFn?: (v: Vehicle) => number;
+  fixedFn?: (v: Vehicle, depMs?: number) => number;
   system: string;
   /** a díjköteles OSM útosztályok (Valhalla road_class) */
   classes: string[];
@@ -75,10 +75,18 @@ export const TOLL_RULES: Record<string, TollRule> = {
   AT: {
     name: "Ausztria", system: "GO-Maut (km-alapú, tengelyszám + EURO + CO₂-osztály)",
     classes: ["motorway", "trunk"], osmToll: true, byAxles: true,
-    rates: [0, 0.2774, 0.3856, 0.5724, 0.5724],
-    euroFactor: { euro6: 1, euro5: 60.24 / 57.24, euro4: 63.24 / 57.24, older: 66.54 / 57.24 },
-    note: "A/S úthálózat, >3,5 t. Hivatalos 2026-os tarifa (nettó, EURO VI, CO₂-osztály 1): 2 tengely 27,74 / 3 tengely 38,56 / 4+ tengely 57,24 ct/km. A Sondermaut-szakaszok (A9, A10, A11, A12, A13, S16) külön, a szakasz tarifájával számolva.",
-    confidence: "official", asOf: "2026.01.01 (ASFINAG / WKO tarifatábla)", verified: true,
+    rate: (v, _rc, _h, _at, dep) => {
+      if (v.weight <= 3.5) return 0;
+      const k = v.axles <= 2 ? 0 : v.axles === 3 ? 1 : 2;
+      const e = EURO_IDX[v.euro];
+      // ct/km, sorok: EURO VI / V / IV / régebbi; oszlopok: 2 / 3 / 4+ tengely
+      const t = dep >= Date.UTC(2027, 0, 1)
+        ? [[28.72, 39.92, 59.27], [30.22, 42.22, 62.27], [32.12, 44.32, 65.27], [33.72, 46.72, 68.57]] // Mauttarifverordnung 2026, BGBl. II 331/2026
+        : [[27.74, 38.56, 57.24], [27.74 * 60.24 / 57.24, 38.56 * 60.24 / 57.24, 60.24], [27.74 * 63.24 / 57.24, 38.56 * 63.24 / 57.24, 63.24], [27.74 * 66.54 / 57.24, 38.56 * 66.54 / 57.24, 66.54]];
+      return t[e][k] / 100;
+    },
+    note: "A/S úthálózat, >3,5 t. 2027.01.01-től (BGBl. II 331/2026; nettó, EURO VI, CO₂-osztály 1): 2 tengely 28,72 / 3 tengely 39,92 / 4+ tengely 59,27 ct/km. 2026-ban: 27,74 / 38,56 / 57,24 ct/km. Az indulás napja szerint számolunk. A Sondermaut-szakaszok (A9, A10, A11, A12, A13, S16) külön, a szakasz saját (2026-os, illetve 2027-es) tarifájával.",
+    confidence: "official", asOf: "2026.01.01 és 2027.01.01 (ASFINAG; BGBl. II 331/2026)", verified: true,
   },
   HU: {
     name: "Magyarország", system: "HU-GO (km-alapú e-útdíj, J2/J3/J4/J5)",
@@ -134,27 +142,32 @@ export const TOLL_RULES: Record<string, TollRule> = {
   PL: {
     name: "Lengyelország", system: "e-TOLL (km-alapú) + koncessziós autópályák",
     classes: ["motorway", "trunk", "primary"], osmToll: true,
-    rate: (v, rc) => {
+    rate: (v, rc, _h, _at, dep) => {
       if (v.weight <= 3.5) return 0;
-      // Dz.U. 2026 poz. 33 (2026.02.01-től), PLN/km; EURO V és VI azonos
+      // PLN/km; EURO V és VI azonos. 2026: Dz.U. 2026 poz. 33; 2027.01.01-től M.P. 2026 poz. 1185 (éves indexálás)
       const hi = isHigh(rc, ["motorway", "trunk"]);
+      const e = Math.max(0, EURO_IDX[v.euro] - 1); // 0: EURO V+, 1: IV, 2: régebbi (EURO III)
+      if (dep >= Date.UTC(2027, 0, 1)) {
+        const t = v.weight >= 12 ? (hi ? [0.58, 0.78, 0.96] : [0.44, 0.62, 0.78]) : (hi ? [0.43, 0.6, 0.73] : [0.35, 0.49, 0.6]);
+        return t[e] / FX.PLN;
+      }
       const r = v.weight >= 12 ? (hi ? 0.56 : 0.42) : (hi ? 0.41 : 0.34);
       return (r * ef(v, [1, 1, 1.34, 1.66])) / FX.PLN;
     },
-    note: "Állami A/S és GP/G utak: ≥12 t EURO 5+ 0,56 zł/km (A/S) / 0,42 zł/km (GP/G). Az A1 Rusocin–Nowa Wieś, A2 Świecko–Konin és A4 Katowice–Kraków koncessziós szakaszok külön (szakaszdíjként) számolva. Átváltás: 1 € = 4,25 zł.",
-    confidence: "official", asOf: "2026.02.01 (gov.pl / Dz.U. 2026 poz. 33)", verified: true,
+    note: "Állami A/S és GP/G utak: ≥12 t EURO 5+ 2027.01.01-től 0,58 zł/km (A/S) / 0,44 zł/km (GP/G) (M.P. 2026 poz. 1185, szaksajtó alapján); 2026-ban 0,56 / 0,42 zł/km. Az A1 Rusocin–Nowa Wieś, A2 Świecko–Konin és A4 Katowice–Kraków koncessziós szakaszok külön (szakaszdíjként) számolva. Átváltás: 1 € = 4,25 zł.",
+    confidence: "official", asOf: "2026.02.01 (Dz.U. 2026 poz. 33) és 2027.01.01 (M.P. 2026 poz. 1185)", verified: true,
   },
   RO: {
     name: "Románia", system: "TollRo (km-alapú, a rovinieta helyett)", classes: ["motorway", "trunk", "primary"], osmToll: true,
     rate: (v, rc) => {
       if (v.weight <= 3.5) return 0;
-      // MTI 1925/2025 (másodlagos forrás), lej/km ÁFA-val → nettó
+      // 1925/2025 rendelet (M.Of. 940/2025.10.10, mód. 959/2026), lej/km ÁFA-val (21%) → nettó; a tengelyszám nem számít
       const hi = isHigh(rc, ["motorway", "trunk"]);
       const r = v.weight >= 12 ? (hi ? 0.48 : 0.24) : v.weight >= 7.5 ? (hi ? 0.29 : 0.14) : (hi ? 0.17 : 0.08);
-      return ((r / 1.21) * ef(v, [1, 1.15, 1.15, 1.29])) / FX.RON;
+      return ((r / 1.21) * ef(v, [1, 0.55 / 0.48, 0.55 / 0.48, 0.62 / 0.48])) / FX.RON;
     },
-    note: "A TollRo km-alapú díj 2026.10.01 óta él (másodlagos forrás); a tarifák még nincsenek hivatalos táblázattal ellenőrizve. ≥12 t EURO VI: 0,48 lej/km autópályán, 0,24 lej/km országos úton (bruttó).",
-    confidence: "estimate", asOf: "2026.10.01 (másodlagos források)", verified: false,
+    note: "TollRo km-alapú díj 2026.10.01 óta (1925/2025 rendelet, hivatalos szöveg): ≥12 t EURO VI 0,48 lej/km autópályán és gyorsúton, 0,24 lej/km országos úton; EURO V–IV 0,55 / 0,28; EURO III–0 0,62 / 0,31 (ÁFA-val). 7,5–12 t: 0,29 / 0,14; 3,5–7,5 t: 0,17 / 0,08. A 2027-es (inflációval indexált) értéket még nem hirdették ki.",
+    confidence: "official", asOf: "2026.10.01 (legislatie.just.ro, 1925/2025 rendelet)", verified: true,
   },
   BG: {
     name: "Bulgária", system: "BGTOLL (km-alapú)",
@@ -204,9 +217,10 @@ export const TOLL_RULES: Record<string, TollRule> = {
   FR: {
     name: "Franciaország", system: "Péage (kapus, 3. / 4. osztály)", classes: [], osmToll: true,
     // 2026.02.01-i hivatalos APRR / VINCI díjak alapján nettó €/km: 2. / 3. / 4. osztály
-    rate: (v) => (v.weight <= 3.5 ? 0.145 : v.axles <= 2 ? 0.205 : 0.275),
+    // 2027.02.01-től a minisztérium által közölt irányadó emelés (+2,38%; a rendelet január végén jelenik meg)
+    rate: (v, _rc, _h, _at, dep) => (v.weight <= 3.5 ? 0.145 : v.axles <= 2 ? 0.205 : 0.275) * (dep >= Date.UTC(2027, 1, 1) ? 1.0238 : 1),
     note: "4. osztály (>3,5 t, ≥3 tengely), 2026.02.01-től, ÁFA-val: A6 Fleury-en-Bière–Villefranche (430 km) 139,10 €, A7/A8 Lyon–Marseille 81,70 €, A10 Párizs–Bordeaux 187,60 € → nettó ~0,26–0,30 €/km (Alpokban ~0,33), átlag 0,275. 3. osztály (2 tengely) ~0,205, 2. osztály (furgon) ~0,145 €/km nettó. Az ingyenes (nem koncessziós) szakaszok az OSM toll-jelölés alapján kimaradnak.",
-    confidence: "source", asOf: "2026.02.01 (APRR, VINCI hivatalos díjtáblák alapján számolt átlag)", verified: true,
+    confidence: "source", asOf: "2026.02.01 (APRR, VINCI hivatalos díjtáblák alapján számolt átlag); 2027.02.01-től +2,38% (irányadó, a rendelet még nem jelent meg)", verified: true,
   },
   ES: {
     name: "Spanyolország", system: "Peaje (kapus AP autópályák, Pesados 1 / 2)", classes: [], osmToll: true,
@@ -232,19 +246,23 @@ export const TOLL_RULES: Record<string, TollRule> = {
   },
   BE: {
     name: "Belgium", system: "Viapass (km-alapú, Flandria / Vallónia / Brüsszel)", classes: ["motorway", "trunk"], osmToll: false,
-    rate: (v, _rc, _h, at) => {
+    rate: (v, _rc, _h, at, dep) => {
       if (v.weight <= 3.5) return 0;
       const k = v.weight <= 12 ? 0 : v.weight <= 32 ? 1 : 2;
       const v5 = v.euro !== "euro6";
       const [x, y] = at ?? [4.4, 51];
       const brussels = x > 4.24 && x < 4.49 && y > 50.76 && y < 50.92;
       const wallonia = !brussels && y < 50.73;
-      if (brussels) return [0.099, 0.166, 0.171][k] * (v5 ? 1.15 : 1);
+      if (brussels) return (v5 ? [0.112, 0.179, 0.184] : [0.099, 0.166, 0.171])[k];
+      if (dep >= Date.UTC(2027, 0, 1)) {
+        if (wallonia) return (v5 ? [0.08, 0.195, 0.229] : [0.063, 0.178, 0.212])[k];
+        return (v5 ? [0.119, 0.256, 0.311] : [0.105, 0.242, 0.297])[k];
+      }
       if (wallonia) return (v5 ? [0.077, 0.188, 0.221] : [0.061, 0.172, 0.205])[k];
       return (v5 ? [0.114, 0.246, 0.299] : [0.101, 0.233, 0.285])[k];
     },
-    note: "2026.07.01-től, EURO VI CO₂ 1, 3,5–12 / 12–32 / >32 t: Flandria 0,101 / 0,233 / 0,285 €/km, Vallónia 0,061 / 0,172 / 0,205 €/km (ÁFA nélkül), Brüsszel 0,099 / 0,166 / 0,171 €/km. A régió a koordináta alapján közelítve.",
-    confidence: "official", asOf: "2026.07.01 (viapass.be)", verified: true,
+    note: "2027.01.01-től (viapass.be): Flandria 0,105 / 0,242 / 0,297, Vallónia 0,063 / 0,178 / 0,212 €/km, Brüsszel változatlan. Előtte, 2026.07.01-től, EURO VI CO₂ 1, 3,5–12 / 12–32 / >32 t: Flandria 0,101 / 0,233 / 0,285 €/km, Vallónia 0,061 / 0,172 / 0,205 €/km (ÁFA nélkül), Brüsszel 0,099 / 0,166 / 0,171 €/km. A régió a koordináta alapján közelítve.",
+    confidence: "official", asOf: "2026.07.01 és 2027.01.01 (viapass.be)", verified: true,
   },
   NL: {
     name: "Hollandia", system: "Vrachtwagenheffing (km-alapú, 2026.07.01-től)", classes: ["motorway", "trunk"], osmToll: false,
@@ -299,9 +317,41 @@ export const TOLL_RULES: Record<string, TollRule> = {
     confidence: "source", asOf: "roads.org.mk díjtábla", verified: false,
   },
   GR: {
-    name: "Görögország", system: "Kapus koncessziós autópályák", classes: ["motorway"], osmToll: true,
-    rate: (v) => (v.weight <= 3.5 ? 0.06 : v.axles <= 3 ? 0.1 : 0.14),
-    note: "Hivatalos kamion-tarifa nem elérhető – BECSLÉS (a személyautós díj ~2,5×-e).", confidence: "estimate", asOf: "2026 (becslés)", verified: false,
+    name: "Görögország", system: "Kapus koncessziós autópályák (4. kategória)", classes: ["motorway"], osmToll: true,
+    // a 4. kategória (4+ tengely) kapudíjainak összege / km, ÁFA (24%) nélkül; 2027.01.01-től ~+2%
+    rate: (v, _rc, _h, _at, dep) => (v.weight <= 3.5 ? 0.05 : v.axles <= 3 ? 0.118 : 0.168) * (dep >= Date.UTC(2027, 0, 1) ? 1.024 : 1),
+    note: "4. kategória (4+ tengely), 2026-os kapudíjak összege ÁFA-val: Evzoni–Athén (A1, 550 km) 138,80 €, Egnatia Igumenica–Kipi (670 km) 107,55 €, Elefszína–Pátra (200 km) 49,20 € → átlag 0,208 €/km bruttó, 0,168 nettó; 3. kategória ~0,146 bruttó. 2027.01.01-től ~0,172 nettó. A Río–Antírio híd külön tétel.",
+    confidence: "source", asOf: "2026.01.01 (aegeanmotorway.gr, neaodos.gr, olympiaodos.gr; Egnatia és 2027: sajtó)", verified: false,
+  },
+  NO: {
+    name: "Norvégia", system: "AutoPASS díjállomások (>3,5 t nehéz csoport)", classes: ["motorway", "trunk"], osmToll: true,
+    rate: (v) => (v.weight <= 3.5 ? 0.05 : 1.5 / FX.NOK),
+    note: "Állomásonkénti díj, tengelyszámtól függetlenül (>3,5 t). A fő folyosók állomásdíjainak összege / km: E6 Svinesund–Oslo 0,95, E18 Oslo–Kristiansand 1,15–1,49, E6 Oslo–Trondheim 1,79–2,01 NOK/km → átlag 1,5 NOK/km (0,09–0,19 €/km között szór). Az oslói gyűrű EURO VI-nak 109 NOK (2027-től 113). AutoPASS-egység kötelező.",
+    confidence: "source", asOf: "2026 (vegfinans.no, fjellinjen.no, ferde.no állomásdíjak alapján számolt átlag)", verified: false,
+  },
+  BA: {
+    name: "Bosznia-Hercegovina", system: "Kapus autópályák (A1; Republika Srpska autópályái)", classes: ["motorway"], osmToll: true,
+    rate: (v) => (v.weight <= 3.5 ? 0.05 : v.axles <= 3 ? 0.16 : 0.23),
+    note: "IV. kategória (4+ tengely vagy pótkocsis): A1 Szarajevó észak–Žepče (81,1 km) 43,70 KM ÁFA-val → 0,236 €/km nettó; Republika Srpska: Čatrnja–Kladari (~100 km) 50 KM → 0,219 €/km nettó. III. kategória (2–3 tengely): 0,176, illetve 0,131 €/km. 1 KM = 0,5113 €.",
+    confidence: "source", asOf: "2026.11 (jpautoceste.ba díjtábla; autoputevirs.com kalkulátor)", verified: true,
+  },
+  ME: {
+    name: "Montenegró", system: "A1 autópálya (kapus) + Sozina alagút", classes: ["motorway"], osmToll: true,
+    rate: (v) => (v.weight <= 3.5 ? 0.07 : v.axles <= 3 ? 0.212 : 0.343),
+    note: "A1 Smokovac–Mateševo (41 km): V. kategória (4+ tengely) 17,00 €, IV. kategória (2–3 tengely) 10,50 € (ÁFA-val, 21%) → 0,343 / 0,212 €/km nettó. A Sozina alagút külön tétel.",
+    confidence: "source", asOf: "2026 (monteput.me díjtábla, dátum nélkül)", verified: true,
+  },
+  AL: {
+    name: "Albánia", system: "Egyedi díjszakaszok (A1 Kalimash, Thumanë–Kashar)", classes: [], osmToll: false,
+    rate: () => 0,
+    note: "Nincs általános km-díj: az A1 Milot–Morinë (Kalimash alagút) és a Thumanë–Kashar szakasz külön tételként szerepel.",
+    confidence: "source", asOf: "2018 / 2025 (sajtó)", verified: false,
+  },
+  TR: {
+    name: "Törökország", system: "KGM autópályák (HGS, 4. osztály) + koncessziós hidak és autópályák", classes: ["motorway"], osmToll: true,
+    rate: (v) => (v.weight <= 3.5 ? 0.008 : v.axles <= 2 ? 0.012 : v.axles === 3 ? 0.018 : 0.026),
+    note: "Állami autópályák, 4. osztály (4–5 tengely), 2026.01.01-i tarifa ÁFA-val: O-3 Mahmutbey–Edirne (211,9 km) 338 TL, O-4 Çamlıca–Akıncı (380,7 km) 675 TL → 1,71 TL/km = 0,031 €/km bruttó, 0,026 nettó (1 € = 55,2 TL). A 2–3 tengelyes díj becslés. Az O-7 Észak-Marmara autópálya (a Yavuz Sultan Selim híddal), az Osmangazi és az 1915 Çanakkale híd külön tétel. A 15 Temmuz és az FSM híd kamionnak tilos. A 2027-es díjat még nem hirdették ki (várhatóan +25–30%).",
+    confidence: "source", asOf: "2026.01.01 / 2026.07.01 (kgm.gov.tr díjtáblák)", verified: true,
   },
   LV: {
     name: "Lettország", system: "Úthasználati matrica (időalapú)", classes: [], osmToll: false,
@@ -314,9 +364,17 @@ export const TOLL_RULES: Record<string, TollRule> = {
     note: "Napi díj, >12 t EURO VI: 4+ tengely 22 €, ≤3 tengely 14 €; 3,5–12 t 13 €.", confidence: "official", asOf: "2024.01.01 óta (teetasu.ee)", verified: true,
   },
   LT: {
-    name: "Litvánia", system: "e-matrica (időalapú; 2027-től km-alapú Via Toll)", classes: [], osmToll: false,
-    fixedFn: (v) => (v.weight <= 3.5 ? 0 : v.axles >= 4 ? 23 : 13),
-    note: "Napi díj, N3 EURO VI: 4+ tengely 23 €, ≤3 tengely 13 €. 2027.01.01-től km-alapú (~0,11 €/km).", confidence: "source", asOf: "2024.01.01 (vialietuva.lt)", verified: false,
+    name: "Litvánia", system: "Via Toll (km-alapú, 2027.01.01-től; előtte e-matrica)", classes: ["motorway", "trunk", "primary"], osmToll: false,
+    rate: (v, _rc, _h, _at, dep) => {
+      if (dep < Date.UTC(2027, 0, 1) || v.weight <= 3.5) return 0;
+      const e = EURO_IDX[v.euro];
+      if (v.weight <= 12) return (v.axles <= 2 ? 0.074 : 0.083) * [1, 1.19, 1.4, 1.6][e];
+      const k = v.axles <= 3 ? 0 : v.axles === 4 ? 1 : 2;
+      return [[0.111, 0.115, 0.118], [0.132, 0.138, 0.141], [0.155, 0.161, 0.165], [0.177, 0.184, 0.189]][e][k];
+    },
+    fixedFn: (v, dep = Date.now()) => (dep >= Date.UTC(2027, 0, 1) || v.weight <= 3.5 ? 0 : v.axles >= 4 ? 23 : 13),
+    note: "2027.01.01-től km-alapú Via Toll a ~2850 km-es főúthálózaton: >12 t EURO VI ≤3 tengely 0,111 / 4 tengely 0,115 / 5+ tengely 0,118 €/km (LTSA 2BE-97 rendelet, szaksajtó alapján). Előtte napi e-matrica: 4+ tengely 23 €, ≤3 tengely 13 €. Az indulás napja szerint számolunk.",
+    confidence: "source", asOf: "2027.01.01 (vialietuva.lt; a díjak másodlagos forrásból)", verified: false,
   },
 };
 
@@ -424,7 +482,7 @@ export function ratePerKm(rule: TollRule, v: Vehicle, roadClass?: string, eurHuf
   return r;
 }
 
-export function fixedFee(rule: TollRule, v: Vehicle): number {
-  if (rule.fixedFn) return rule.fixedFn(v);
+export function fixedFee(rule: TollRule, v: Vehicle, depMs = Date.now()): number {
+  if (rule.fixedFn) return rule.fixedFn(v, depMs);
   return rule.fixed ? rule.fixed[tierOf(v, rule.byAxles)] : 0;
 }

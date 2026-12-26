@@ -19,6 +19,8 @@ export interface SpecialToll {
   minKm: number;
   /** egy (teljes) áthaladás NETTÓ (ÁFA nélküli) ára EUR, mint a km-díjaknál: [≤3,5 t, 2 tengely, 3 tengely, 4+ tengely] */
   fees?: [number, number, number, number];
+  /** a 2027.01.01-től érvényes díj (ha már ismert); az indulás napja dönti el, melyik érvényes */
+  fees27?: [number, number, number, number];
   note: string;
   confidence: "official" | "source" | "estimate";
   asOf: string;
@@ -64,7 +66,8 @@ export const SPECIALS: SpecialToll[] = [
   },
   {
     id: "oresund", name: "Øresund híd (DK–SE)", country: "DK/SE",
-    test: (n, cc, [x, y]) => (cc === "SE" || cc === "DK") && x > 12.55 && x < 12.95 && y > 55.5 && y < 55.65 && any(n, /[øöo]resunds?(bron|broen|bridge|förbindelsen|forbindelsen)?/i),
+    // a tenger fölötti / alatti szakasz helye alapján is (a térképen az élnek gyakran csak útszáma van, neve nincs)
+    test: (n, cc, [x, y]) => (x > 12.69 && x < 12.88 && y > 55.53 && y < 55.63) || ((cc === "SE" || cc === "DK") && x > 12.55 && x < 12.95 && y > 55.5 && y < 55.65 && any(n, /[øöo]resunds?(bron|broen|bridge|förbindelsen|forbindelsen)?/i)),
     minKm: 3,
     fees: [60, 78.4, 78.4, 78.4],
     note: "ØresundBUSINESS (1–500 út/hó, >9 m kamionnál éves díj nélkül): 78,40 € ÁFA nélkül. Kapunál fizetve: 1324 DKK (~177 €).",
@@ -72,7 +75,8 @@ export const SPECIALS: SpecialToll[] = [
   },
   {
     id: "storebaelt", name: "Storebælt híd (DK)", country: "DK",
-    test: (n) => any(n, /storeb[æe]lt|great belt|[øo]stbroen|vestbroen/i),
+    // név vagy hely alapján (Nyborg – Korsør közötti tengeri szakasz; az élnek gyakran csak „E 20” útszáma van)
+    test: (n, _cc, [x, y]) => any(n, /storeb[æe]lt|great belt|[øo]stbroen|vestbroen/i) || (x > 10.86 && x < 11.09 && y > 55.28 && y < 55.38),
     minKm: 6,
     fees: [40, 109, 109, 109],
     note: "Kamion 10–20 m: 1020 DKK listaár ÁFA-val (~137 €; nettó ~109 €). Üzleti szerződéssel, EURO 6-tal 887 DKK.",
@@ -142,59 +146,123 @@ export const SPECIALS: SpecialToll[] = [
     note: "Kamion: 15,00 £ (~17,50 €) számla nélkül / 12,00 £ számlával; 2026.02 óta rendszámfelismeréses.",
     confidence: "source", asOf: "2026",
   },
-  // --- Ausztria, Sondermaut-szakaszok: hivatalos GO-Maut 2026 tarifa (EUR, nettó, EURO VI, CO₂-osztály 1, >3,5 t) ---
+  // --- Balkán, Görögország, Törökország ---
+  {
+    id: "al-kalimash", name: "A1 Milot – Morinë, Kalimash alagút (AL)", country: "AL",
+    test: (_n, cc, [x, y]) => cc === "AL" && x > 20.25 && x < 20.36 && y > 42.03 && y < 42.12,
+    minKm: 2,
+    fees: [4.2, 13.5, 13.5, 18.75],
+    note: "Kapudíj: nehéz kamion (4+ tengely) 22,50 €, közepes 16,20 € ÁFA-val (2018-as induló tarifa, a személyautós díj 2026-ban is változatlan 5 €) – nettó 18,75 / 13,50 €.",
+    confidence: "estimate", asOf: "2018 (sajtó; hivatalos díjtábla nem elérhető)",
+  },
+  {
+    id: "al-thumane", name: "A1 Thumanë – Kashar (AL, 20 km)", country: "AL",
+    test: (n, cc, [x, y]) => cc === "AL" && x > 19.6 && x < 19.8 && y > 41.36 && y < 41.57 && any(n, /^A ?1$/i),
+    minKm: 8,
+    fees: [1.9, 5.2, 5.2, 7.3],
+    note: "4+ tengely 870 lek (~8,75 €), 2–3 tengely 620 lek ÁFA-val (2025.01, sajtó).",
+    confidence: "source", asOf: "2025.01 (sajtó)",
+  },
+  {
+    id: "me-sozina", name: "Sozina alagút (ME, 4,2 km)", country: "ME",
+    test: (n, cc, [x, y]) => cc === "ME" && (any(n, /sozina/i) || (x > 19.03 && x < 19.11 && y > 42.17 && y < 42.24)),
+    minKm: 3,
+    fees: [2.1, 8.26, 8.26, 14.88],
+    note: "V. kategória (4+ tengely) 18 €, IV. kategória (2–3 tengely) 10 € ÁFA-val (21%) – nettó 14,88 / 8,26 €.",
+    confidence: "source", asOf: "2026 (monteput.me)",
+  },
+  {
+    id: "gr-rio", name: "Río – Antírio híd (GR)", country: "GR",
+    test: (_n, cc, [x, y]) => cc === "GR" && x > 21.74 && x < 21.81 && y > 38.3 && y < 38.35,
+    minKm: 1.5,
+    fees: [12.1, 16.9, 33.9, 41.05],
+    note: "4+ tengely: 50,90 € ÁFA-val (24%) – nettó 41,05 €. A 2–3 tengelyes díj becslés.",
+    confidence: "source", asOf: "2026 (gefyra.gr)",
+  },
+  {
+    id: "tr-o7", name: "O-7 Észak-Marmara autópálya (Kınalı – Akyazı, Yavuz Sultan Selim híddal)", country: "TR",
+    test: (n, cc) => cc === "TR" && any(n, /^O-? ?7$/i),
+    minKm: 10, sectionKm: 400, replacesKm: true,
+    fees: [13.59, 34.72, 43.03, 57.14],
+    note: "4. osztály (4–5 tengely), 2026.07.01-i tarifa ÁFA-val: Kınalı–Odayeri 630 + Odayeri–Kurnaköy (híddal) 1735 + Kurnaköy–Akyazı 1420 = 3785 TL (~68,60 €; nettó ~57 €), a megtett km arányában. A 2–3 tengelyes díj becslés. Európa és Anatólia között kamionnal ez az átkelés (a Boszporusz két régi hídja tilos).",
+    confidence: "source", asOf: "2026.07.01 (kgm.gov.tr)",
+  },
+  {
+    id: "tr-osmangazi", name: "Osmangazi híd (TR, İzmiti-öböl)", country: "TR",
+    test: (_n, cc, [x, y]) => cc === "TR" && x > 29.48 && x < 29.55 && y > 40.72 && y < 40.79,
+    minKm: 2,
+    fees: [12.0, 22.64, 31.7, 44.54],
+    note: "4. osztály: 2950 TL ÁFA-val (~53,40 €; nettó ~44,50 €), 2026.07.01-től. A 2–3 tengelyes díj becslés.",
+    confidence: "source", asOf: "2026.07.01 (kgm.gov.tr)",
+  },
+  {
+    id: "tr-canakkale", name: "1915 Çanakkale híd (TR)", country: "TR",
+    test: (_n, cc, [x, y]) => cc === "TR" && x > 26.58 && x < 26.68 && y > 40.3 && y < 40.38,
+    minKm: 3,
+    fees: [12.0, 22.64, 31.7, 44.16],
+    note: "4. osztály: 2925 TL ÁFA-val (~53 €; nettó ~44,20 €), 2026.07.01-től. A 2–3 tengelyes díj becslés.",
+    confidence: "source", asOf: "2026.07.01 (kgm.gov.tr)",
+  },
+  // --- Ausztria, Sondermaut-szakaszok: hivatalos GO-Maut 2026 tarifa és a 2027-es (Mauttarifverordnung 2026, BGBl. II 331/2026: §4 szakasz-résztarifák + §8–9 km-arányos környezeti díj) (EUR, nettó, EURO VI, CO₂-osztály 1, >3,5 t) ---
   // forrás: go-maut.at „GO-Maut Tarife 2026 Streckenmaut” (érvényes 2026.01.01-től)
   {
     id: "a13", name: "A13 Brenner autópálya (Innsbruck-Amras – Brenner, 35 km)", country: "AT",
     test: (n, cc) => cc === "AT" && any(n, /^A ?13$/i),
     minKm: 5, sectionKm: 35, replacesKm: true,
     fees: [12.5, 27.63, 38.57, 57.65],
-    note: "Hivatalos 2026-os szakaszdíj, nappal. 4+ tengely éjjel (22–05 óra): 110,34 €. A km-alapú GO-Maut helyett fizetendő.",
-    confidence: "source", asOf: "2026.01.01 (ASFINAG)",
+    fees27: [12.5, 28.11, 39.25, 58.67],
+    note: "Hivatalos szakaszdíj, nappal: 2027.01.01-től 58,67 € (4+ tengely; BGBl. II 331/2026: 54,58 € infrastruktúra-rész + 11,70 ct/km környezeti díj), éjjel (22–05 óra) 113,25 €. 2026-ban 57,65 € / éjjel 110,34 €. A km-alapú GO-Maut helyett fizetendő.",
+    confidence: "official", asOf: "2026.01.01 (ASFINAG) és 2027.01.01 (BGBl. II 331/2026)",
   },
   {
     id: "a12", name: "A12 Inntal autópálya (Kufstein – Innsbruck-Amras, 75 km)", country: "AT",
     test: (n, cc, [x]) => cc === "AT" && x > 11.42 && any(n, /^A ?12$/i),
     minKm: 5, sectionKm: 75, replacesKm: true,
     fees: [0, 25.0, 34.78, 51.71],
-    note: "Emelt tarifájú szakasz (~0,69 €/km 4+ tengelynél). Hivatalos 2026-os díj, a megtett km arányában.",
-    confidence: "source", asOf: "2026.01.01 (ASFINAG)",
+    fees27: [0, 25.79, 35.89, 53.37],
+    note: "Emelt tarifájú szakasz (25% felár az infrastruktúra-díjon): 2027.01.01-től 71,16 ct/km 4+ tengelynél (2026: ~69 ct/km), a megtett km arányában.",
+    confidence: "official", asOf: "2026.01.01 (ASFINAG) és 2027.01.01 (BGBl. II 331/2026)",
   },
   {
     id: "a10", name: "A10 Tauern autópálya (Flachau – Rennweg, Tauern + Katschberg alagút, 47 km)", country: "AT",
     test: (n, cc, [, y]) => cc === "AT" && y < 47.36 && y > 46.9 && any(n, /^A ?10$/i),
     minKm: 5, sectionKm: 47, replacesKm: true,
     fees: [0, 23.9, 33.35, 49.74],
-    note: "Hivatalos 2026-os szakaszdíj. A km-alapú GO-Maut helyett fizetendő.",
-    confidence: "source", asOf: "2026.01.01 (ASFINAG)",
+    fees27: [0, 24.79, 34.57, 51.56],
+    note: "Hivatalos szakaszdíj: 2027.01.01-től 51,56 € (4+ tengely; BGBl. II 331/2026), 2026-ban 49,74 €. A km-alapú GO-Maut helyett fizetendő.",
+    confidence: "official", asOf: "2026.01.01 (ASFINAG) és 2027.01.01 (BGBl. II 331/2026)",
   },
   {
     id: "gleinalm", name: "A9 Gleinalm alagút (St. Michael – Übelbach, 25 km)", country: "AT",
     test: (n, cc, [, y]) => cc === "AT" && y < 47.345 && y > 47.2 && any(n, /^A ?9$/i),
     minKm: 4, sectionKm: 25, replacesKm: true,
     fees: [0, 13.51, 18.84, 28.11],
-    note: "Hivatalos 2026-os szakaszdíj.", confidence: "source", asOf: "2026.01.01 (ASFINAG)",
+    fees27: [0, 14.02, 19.55, 29.17],
+    note: "Hivatalos szakaszdíj: 2027.01.01-től 29,17 € (4+ tengely), 2026-ban 28,11 €.", confidence: "official", asOf: "2026.01.01 (ASFINAG) és 2027.01.01 (BGBl. II 331/2026)",
   },
   {
     id: "bosruck", name: "A9 Bosruck alagút (Spital/Pyhrn – Ardning, 10 km)", country: "AT",
     test: (n, cc, [, y]) => cc === "AT" && y < 47.67 && y > 47.58 && any(n, /^A ?9$/i),
     minKm: 2, sectionKm: 10, replacesKm: true,
     fees: [0, 5.54, 7.74, 11.54],
-    note: "Hivatalos 2026-os szakaszdíj.", confidence: "source", asOf: "2026.01.01 (ASFINAG)",
+    fees27: [0, 5.74, 8.01, 11.95],
+    note: "Hivatalos szakaszdíj: 2027.01.01-től 11,95 € (4+ tengely), 2026-ban 11,54 €.", confidence: "official", asOf: "2026.01.01 (ASFINAG) és 2027.01.01 (BGBl. II 331/2026)",
   },
   {
     id: "karawanken", name: "A11 Karawanken alagút (St. Jakob – országhatár, 10 km)", country: "AT",
     test: (n, cc, [, y]) => cc === "AT" && y < 46.56 && any(n, /^A ?11$/i),
     minKm: 2, sectionKm: 10, replacesKm: true,
     fees: [0, 10.0, 13.98, 20.91],
-    note: "Hivatalos 2026-os szakaszdíj (osztrák rész). A szlovén oldal a DarsGo díjában.", confidence: "source", asOf: "2026.01.01 (ASFINAG)",
+    fees27: [0, 10.38, 14.5, 21.69],
+    note: "Hivatalos szakaszdíj (osztrák rész): 2027.01.01-től 21,69 € (4+ tengely), 2026-ban 20,91 €. A szlovén oldal a DarsGo díjában.", confidence: "official", asOf: "2026.01.01 (ASFINAG) és 2027.01.01 (BGBl. II 331/2026)",
   },
   {
     id: "arlberg", name: "S16 Arlberg alagút (St. Anton – Langen, 16 km)", country: "AT",
     test: (n, cc, [x]) => cc === "AT" && x > 10.08 && x < 10.32 && any(n, /^S ?16$|arlberg/i),
     minKm: 3, sectionKm: 16, replacesKm: true,
     fees: [0, 10.28, 14.35, 21.43],
-    note: "Hivatalos 2026-os szakaszdíj.", confidence: "source", asOf: "2026.01.01 (ASFINAG)",
+    fees27: [0, 10.64, 14.86, 22.19],
+    note: "Hivatalos szakaszdíj: 2027.01.01-től 22,19 € (4+ tengely), 2026-ban 21,43 €.", confidence: "official", asOf: "2026.01.01 (ASFINAG) és 2027.01.01 (BGBl. II 331/2026)",
   },
   // --- Lengyelország: koncessziós autópályák (az e-TOLL helyett, kapus díj, bruttó → nettó) ---
   {
@@ -237,14 +305,16 @@ export const SPECIALS: SpecialToll[] = [
 const AT_EURO: Record<Vehicle["euro"], number> = { euro6: 1, euro5: 1.003, euro4: 1.038, older: 1.058 };
 
 /** a szakaszdíj; részleges áthaladásnál a megtett km arányában */
-export function specialFee(sp: SpecialToll, v: Vehicle, km?: number): number {
+export function specialFee(sp: SpecialToll, v: Vehicle, km?: number, depMs = Date.now()): number {
   if (!sp.fees) return 0;
+  const fees = sp.fees27 && depMs >= Date.UTC(2027, 0, 1) ? sp.fees27 : sp.fees;
   let fee: number;
-  if (v.weight <= 3.5) fee = sp.fees[0];
-  else if (v.axles <= 2) fee = sp.fees[1];
-  else if (v.axles === 3) fee = sp.fees[2];
-  else fee = sp.fees[3];
-  if (sp.replacesKm && sp.country === "AT" && v.weight > 3.5) fee *= AT_EURO[v.euro];
+  if (v.weight <= 3.5) fee = fees[0];
+  else if (v.axles <= 2) fee = fees[1];
+  else if (v.axles === 3) fee = fees[2];
+  else fee = fees[3];
+  // 2027-től a régebbi EURO-osztályok környezeti díja nagyobb (EURO V 4,00, IV 7,00, 0–III 10,30 ct/km a VI-os 1,00 helyett)
+  if (sp.replacesKm && sp.country === "AT" && v.weight > 3.5) fee *= (fees === sp.fees27 ? { euro6: 1, euro5: 1.018, euro4: 1.036, older: 1.055 } : AT_EURO)[v.euro];
   if (sp.sectionKm && km !== undefined) fee *= Math.min(1, km / sp.sectionKm);
   return fee;
 }

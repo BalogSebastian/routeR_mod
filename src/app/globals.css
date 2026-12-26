@@ -132,6 +132,11 @@ body {
   border-top-color: #fff;
   animation: spin 0.7s linear infinite;
 }
+/* világos háttéren: a szöveg színével */
+.spinner-ink {
+  border-color: color-mix(in srgb, currentColor 22%, transparent);
+  border-top-color: currentColor;
+}
 @keyframes spin {
   to { transform: rotate(360deg); }
 }
@@ -275,3 +280,8 @@ details > summary::-webkit-details-marker { display: none; }
 /* rakodás: a raklapok sorban „lerakódnak” */
 @keyframes rr-pallet { from { opacity: 0; transform: translateY(-14px) scale(0.92); } to { opacity: 1; transform: none; } }
 .rr-pallet { transform-box: fill-box; transform-origin: center; animation: rr-pallet 0.45s cubic-bezier(0.16, 1, 0.3, 1) both; }
+
+/* az útvonal fölötti „hol tartok” buborék: nem fogja meg az egeret (különben villogna) */
+.rr-tip { pointer-events: none; }
+.rr-tip .maplibregl-popup-content { padding: 6px 9px; border: 2px solid #000; border-radius: 0; box-shadow: 3px 3px 0 0 #000; }
+.rr-tip .maplibregl-popup-tip { display: none; }

@@ -13,10 +13,10 @@ import { DEFAULT_COSTS } from "./presets";
 import { routeAlerts } from "./restrictions";
 import { simplify } from "./navlinks";
 import {
-  routeRequest, traceEdges, type Excl, type VLeg, type VTrip,
+  guideFromPath, routeRequest, traceEdges, type Excl, type VLeg, type VTrip,
 } from "./valhalla";
 import type {
-  BorderCrossing, CountryLeg, CrossingUse, FerryLeg, LngLat, RouteRequest, RouteResult, RouteVisit, TimeProfile, TollBreakdownItem, SpecialItem,
+  BorderCrossing, CountryLeg, CrossingUse, FerryLeg, LngLat, RouteAlert, RouteRequest, RouteResult, RouteVisit, TimeProfile, TollBreakdownItem, SpecialItem,
 } from "./types";
 
 interface EdgeLike {
@@ -61,6 +61,11 @@ function thin(coords: LngLat[]): LngLat[] {
   return out;
 }
 
+/** két szomszédos alakpont távolsága (km, síkközelítés) */
+function segKm([x1, y1]: LngLat, [x2, y2]: LngLat): number {
+  return Math.hypot((x2 - x1) * Math.cos(((y1 + y2) / 2) * (Math.PI / 180)) * 111.32, (y2 - y1) * 110.57);
+}
+
 /** az út legjobb megnevezése: útszám (M1, A4, D2, S16…), nem az E-szám vagy utcanév */
 function refName(names?: string[]): string | undefined {
   if (!names?.length) return undefined;
@@ -72,93 +77,125 @@ function refName(names?: string[]): string | undefined {
   );
 }
 
-const CHUNK_KM = Number(process.env.TRACE_CHUNK_KM) || 150;
+/** a hosszú manőverek ekkora (km) darabokra vágva – ha a pontos illesztés meghiúsul, ezeknél a határoknál felezünk */
+const PIECE_KM = Number(process.env.TRACE_PIECE_KM) || 165;
+/**
+ * Egy élelemző kérés legfeljebb ekkora: a szerver 16 000 alakpontot fogad kérésenként. Egy nagy kérés
+ * (~1 mp) sokkal gyorsabb, mint sok kicsi – a nyilvános szerver a kéréseket egymás után szolgálja ki.
+ */
+const CHUNK_KM = Number(process.env.TRACE_CHUNK_KM) || 900;
+const CHUNK_POINTS = Number(process.env.TRACE_CHUNK_POINTS) || 14000;
 
-/** Egy leg élei, manőverhatáron ~300 km-es darabokban lekérve (a publikus szerver 1000 km-es limitje miatt). */
+/**
+ * Egy leg élei a routing-szerver élszintű adataival (díjköteles, útosztály, ország, sebesség…),
+ * a lehető legkevesebb kérésben. `quick`: élelemzés nélkül, a manőverek adataiból (azonnali vázlat).
+ */
 async function legEdges(
   leg: VLeg,
   v: RouteRequest["vehicle"],
   o: RouteRequest["options"],
+  quick = false,
 ): Promise<{ coords: LngLat[]; edges: EdgeLike[]; exact: boolean; signs: SignAt[] }> {
   const coords = decodePolyline(leg.shape);
-  const chunks: { from: number; to: number; ms: typeof leg.maneuvers }[] = [];
-  let cur: typeof leg.maneuvers = [];
-  let curKm = 0;
-  // a hosszú manővereket (pl. 180 km egy autópályán) a geometria mentén ~CHUNK_KM-es darabokra vágjuk:
-  // a szerver pontos illesztése (edge_walk) nagyon hosszú egybefüggő szakaszon meghiúsulhat
-  const pseudo: typeof leg.maneuvers = [];
-  for (const m of leg.maneuvers) {
+  type Ms = typeof leg.maneuvers;
+  // a hosszú manővereket (pl. 180 km egy autópályán) a geometria mentén ~PIECE_KM-es darabokra vágjuk
+  // (ha a pontos illesztés meghiúsul, ezek mentén bontunk tovább)
+  const pseudo: Ms = [];
+  for (const m of leg.maneuvers ?? []) {
     if (m.end_shape_index <= m.begin_shape_index) continue;
-    if (m.length <= CHUNK_KM * 1.2) { pseudo.push(m); continue; }
-    const parts = Math.ceil(m.length / CHUNK_KM);
+    const target = m.length <= PIECE_KM * 1.1 ? Infinity : m.length / Math.ceil(m.length / PIECE_KM);
     let from = m.begin_shape_index;
     let acc = 0;
-    let pk = 1;
+    let done = 0;
     for (let i = m.begin_shape_index; i < m.end_shape_index; i++) {
-      const [x1, y1] = coords[i];
-      const [x2, y2] = coords[i + 1];
-      acc += Math.hypot((x2 - x1) * Math.cos(((y1 + y2) / 2) * (Math.PI / 180)) * 111.32, (y2 - y1) * 110.57);
+      acc += segKm(coords[i], coords[i + 1]);
       const last = i + 1 === m.end_shape_index;
-      if (last || (pk < parts && acc >= (m.length / parts) * 0.999 * 1)) {
-        const km = last ? m.length - (m.length / parts) * (pk - 1) : acc;
-        pseudo.push({ ...m, begin_shape_index: from, end_shape_index: i + 1, length: km, time: (m.time * km) / m.length });
-        from = i + 1;
-        acc = 0;
-        pk++;
-      }
+      if (!last && acc < target * 0.999) continue;
+      const km = last ? Math.max(0, m.length - done) : Math.min(acc, Math.max(0, m.length - done));
+      pseudo.push(from === m.begin_shape_index && last ? m : { ...m, begin_shape_index: from, end_shape_index: i + 1, length: km, time: m.length > 0 ? (m.time * km) / m.length : 0 });
+      done += km;
+      from = i + 1;
+      acc = 0;
     }
   }
+  const chunks: Ms[] = [];
+  let cur: Ms = [];
+  let curKm = 0;
   for (const m of pseudo) {
-    cur.push(m);
-    curKm += m.length;
-    if (curKm >= CHUNK_KM) {
-      chunks.push({ from: cur[0].begin_shape_index, to: m.end_shape_index, ms: cur });
+    // a darab a szerver pontszám-limitje és ~900 km alatt marad
+    if (cur.length && (curKm + m.length > CHUNK_KM || m.end_shape_index - cur[0].begin_shape_index > CHUNK_POINTS)) {
+      chunks.push(cur);
       cur = [];
       curKm = 0;
     }
+    cur.push(m);
+    curKm += m.length;
   }
-  if (cur.length) chunks.push({ from: cur[0].begin_shape_index, to: cur[cur.length - 1].end_shape_index, ms: cur });
+  if (cur.length) chunks.push(cur);
 
   let exact = true;
   const edges: EdgeLike[] = [];
   type Traced = Awaited<ReturnType<typeof traceEdges>>;
-  type Piece = { from: number; res?: Traced; ms: typeof leg.maneuvers };
-  const sub = (ms: typeof leg.maneuvers) => ({ ...leg, shape: encodePolyline(coords.slice(ms[0].begin_shape_index, ms[ms.length - 1].end_shape_index + 1)) });
+  /** `idx`: a szervernek küldött (ismétlődő pontoktól megtisztított) alakpontok eredeti indexe */
+  type Piece = { from: number; res?: Traced; ms: typeof leg.maneuvers; idx?: number[] };
   /**
-   * Egy darab élei: pontos (edge_walk) illesztés; ha a szerver nem találja az utat, a darabot
-   * félbevágjuk és úgy próbáljuk újra, végül a közelítő (walk_or_snap) illesztés jön.
+   * A darab alakja a szervernek. Az egymást követő azonos pontokat kihagyjuk: a routing az áthaladási
+   * pontoknál megismétli a pontot, és a pontos (edge_walk) illesztés ilyen alakon mindig meghiúsul.
    */
-  const trace = async (ms: typeof leg.maneuvers, depth = 0): Promise<Piece[]> => {
-    try {
-      const res = await traceEdges(sub(ms), v, o);
-      if (res.edges?.length) return [{ from: ms[0].begin_shape_index, res, ms }];
-    } catch (e) {
-      if (ms.length > 1 && depth < 3) {
-        const mid = Math.ceil(ms.length / 2);
-        const [x, y] = await Promise.all([trace(ms.slice(0, mid), depth + 1), trace(ms.slice(mid), depth + 1)]);
-        return [...x, ...y];
-      }
-      try {
-        const res = await traceEdges(sub(ms), v, o, "walk_or_snap");
-        if (res.edges?.length) return [{ from: ms[0].begin_shape_index, res, ms }];
-      } catch (e2) {
-        void e2; // marad a manőver-szintű tartalék
-      }
-      void e;
+  const sub = (ms: typeof leg.maneuvers) => {
+    const from = ms[0].begin_shape_index;
+    const to = ms[ms.length - 1].end_shape_index;
+    const pts: LngLat[] = [];
+    const idx: number[] = [];
+    for (let i = from; i <= to; i++) {
+      const p = coords[i];
+      const q = pts[pts.length - 1];
+      // (az illesztésnél a pont a kerekítés miatt 1e-6 fokkal el is térhet: ~0,3 m-en belül azonosnak vesszük)
+      if (q && Math.abs(q[0] - p[0]) < 3e-6 && Math.abs(q[1] - p[1]) < 3e-6) continue;
+      pts.push(p);
+      idx.push(i);
     }
-    return [{ from: ms[0].begin_shape_index, ms }];
+    return { leg: { ...leg, shape: encodePolyline(pts) }, idx };
   };
-  const pieces: Piece[] = [];
-  const CONC = 3;
-  for (let i = 0; i < chunks.length; i += CONC) {
-    const batch = await Promise.all(chunks.slice(i, i + CONC).map((c) => trace(c.ms)));
-    pieces.push(...batch.flat());
-  }
+  /**
+   * Egy darab élei: pontos (edge_walk) illesztés egyben. Ha a szerver nem találja az utat (pl. a térképen
+   * „csak célforgalom” jelölésű kamionsáv / autópálya-szakasz – ez a hiba gyors, ~0,1 mp), a darabot ~150 km-es részekre bontjuk,
+   * és azokat párhuzamosan a „pontos, ha lehet, különben közelítő” (walk_or_snap, legfeljebb 200 km) móddal kérjük le.
+   */
+  const piece = async (ms: typeof leg.maneuvers, mode: "edge_walk" | "walk_or_snap"): Promise<Piece> => {
+    try {
+      const { leg: part, idx } = sub(ms);
+      const res = await traceEdges(part, v, o, mode);
+      if (res.edges?.length) return { from: ms[0].begin_shape_index, res, ms, idx };
+    } catch { /* a hívó dönt a tartalékról */ }
+    return { from: ms[0].begin_shape_index, ms };
+  };
+  const trace = async (ms: typeof leg.maneuvers): Promise<Piece[]> => {
+    if (quick) return [{ from: ms[0].begin_shape_index, ms }];
+    const whole = await piece(ms, "edge_walk");
+    if (whole.res) return [whole];
+    const groups: (typeof leg.maneuvers)[] = [];
+    let g: typeof leg.maneuvers = [];
+    let gKm = 0;
+    for (const m of ms) {
+      if (g.length && gKm + m.length > PIECE_KM * 1.15) { groups.push(g); g = []; gKm = 0; }
+      g.push(m);
+      gKm += m.length;
+    }
+    if (g.length) groups.push(g);
+    return Promise.all(groups.map((x) => piece(x, "walk_or_snap")));
+  };
+  const pieces: Piece[] = (await Promise.all(chunks.map((c) => trace(c)))).flat();
   // a ferry élek a 'use' mezőből jönnek; manőver-szinten a típus (28/29 = komp be/ki)
   for (const c of pieces) {
     if (c.res) {
       const sh = decodePolyline(c.res.shape);
       const admins = c.res.admins ?? [];
+      // pontos illesztésnél a válasz alakja a küldött alak: az indexek visszavezethetők az eredeti pontokra;
+      // közelítő (térképre illesztett) alaknál marad a darab elejéhez mért eltolás
+      const last = c.ms[c.ms.length - 1].end_shape_index;
+      const same = c.idx && c.idx.length === sh.length ? c.idx : undefined;
+      const at = (i: number) => (same ? same[Math.min(i, same.length - 1)] : Math.min(last, c.from + i));
       // a darab élhosszainak összege a routing-szerver saját manőver-hosszához igazítva (a félig lefedett szélső élek miatt)
       const want = c.ms.reduce((t, m) => t + m.length, 0);
       const have = c.res.edges.reduce((t, e) => t + e.length, 0);
@@ -170,12 +207,13 @@ async function legEdges(
         edges.push({
           ferry, km: e.length * k, toll: !!e.toll, roadClass: e.road_class, use: e.use, speed: e.speed, limit: typeof e.speed_limit === "number" ? e.speed_limit : undefined, wayId: e.way_id, density: e.density, name: refName(e.names), names: e.names, cc: cc || undefined,
           a: sh[e.begin_shape_index], b: sh[e.end_shape_index],
-          i0: c.from + e.begin_shape_index, i1: c.from + e.end_shape_index,
+          i0: at(e.begin_shape_index), i1: at(e.end_shape_index),
         });
       }
     } else {
       exact = false;
       for (const m of c.ms) {
+        if (m.end_shape_index <= m.begin_shape_index) continue;
         edges.push({
           ferry: !!m.ferry, km: m.length, toll: !!m.toll, roadClass: m.highway ? "motorway" : undefined, name: m.street_names?.[0], names: m.street_names,
           a: coords[m.begin_shape_index], b: coords[m.end_shape_index],
@@ -198,7 +236,17 @@ const CONF_WEIGHT = { official: 0.99, source: 0.95, estimate: 0.8, none: 0.7 } a
 
 interface CrossCtx { all: BorderCrossing[]; status: Map<string, { allowed: boolean; reason: string }> }
 
-async function analyse(parts: Part[], req: RouteRequest, id: number, unavoidable: string[], cx: CrossCtx): Promise<RouteResult> {
+interface Analysed {
+  route: RouteResult;
+  /** az engedélyköteles / korlátozott szakaszok külön tölthetők (lassabb: sok élszintű lekérdezés) */
+  loadAlerts: () => Promise<RouteAlert[]>;
+}
+
+/**
+ * Egy útvonal teljes elemzése. `quick`: azonnali vázlat a manőverek adataiból (élelemzés és
+ * figyelmeztetések nélkül) – a pontos számítás ugyanezzel a függvénnyel, `quick` nélkül fut.
+ */
+async function analyse(parts: Part[], req: RouteRequest, id: number, unavoidable: string[], cx: CrossCtx, quick = false): Promise<Analysed> {
   const { vehicle: v, costs: c0, options: o } = req;
   const c = { ...DEFAULT_COSTS, ...c0 };
   const depMs = Date.parse(`${o.departure}:00Z`);
@@ -227,9 +275,8 @@ async function analyse(parts: Part[], req: RouteRequest, id: number, unavoidable
       continue;
     }
     valhallaRoadMin += part.trip.summary.time / 60;
-    for (const leg of part.trip.legs) {
+    for (const [leg, r] of await Promise.all(part.trip.legs.map(async (leg) => [leg, await legEdges(leg, v, o, quick)] as const))) {
       const b0 = fullCoords.length ? fullCoords.length - 1 : 0;
-      const r = await legEdges(leg, v, o);
       if (!r.exact) accuracy = "maneuver";
       for (const e of r.edges) edges.push({ ...e, i0: e.i0 + b0, i1: e.i1 + b0 });
       signs.push(...r.signs.map((x) => ({ ...x, i: x.i + b0 })));
@@ -237,7 +284,7 @@ async function analyse(parts: Part[], req: RouteRequest, id: number, unavoidable
       const pi = parts.indexOf(part);
       const joinBefore = parts[pi - 1]?.kind === "road" && leg === part.trip.legs[0];
       const joinAfter = parts[pi + 1]?.kind === "road" && leg === part.trip.legs[part.trip.legs.length - 1];
-      const ms = leg.maneuvers.filter((m, mi) => !(joinBefore && mi === 0 && m.length < 0.05) && !(joinAfter && mi === leg.maneuvers.length - 1 && m.length < 0.05));
+      const ms = (leg.maneuvers ?? []).filter((m, mi) => !(joinBefore && mi === 0 && m.length < 0.05) && !((joinAfter || leg.join) && mi === leg.maneuvers.length - 1 && m.length < 0.05));
       maneuvers.push(...ms.map((m) => ({ text: m.instruction, km: m.length, min: m.time / 60, street: m.street_names?.[0] })));
     }
   }
@@ -384,8 +431,8 @@ async function analyse(parts: Part[], req: RouteRequest, id: number, unavoidable
     }
     const kmBased = a.tollKm - (a.repKm ?? 0);
     // ha minden díjköteles km szakaszdíjas (pl. A12/A13), a km-díj sor üres – a szakaszdíj külön tétel
-    const perKm = kmBased > 0.5 ? a.cost / kmBased : rule.fixedFn || a.repKm ? 0 : ratePerKm(rule, v, "motorway", c.eurHuf, undefined, depMs);
-    const fixed = a.km > 0 && (rule.fixed || rule.fixedFn) ? fixedFee(rule, v) : 0;
+    const perKm = kmBased > 0.5 ? a.cost / kmBased : (rule.fixedFn && !rule.rate) || a.repKm ? 0 : ratePerKm(rule, v, "motorway", c.eurHuf, undefined, depMs);
+    const fixed = a.km > 0 && (rule.fixed || rule.fixedFn) ? fixedFee(rule, v, depMs) : 0;
     tollBreakdown.push({
       country: cc, tollKm: Math.max(0, kmBased), perKm, fixed,
       total: a.cost + fixed,
@@ -399,7 +446,7 @@ async function analyse(parts: Part[], req: RouteRequest, id: number, unavoidable
   for (const sp of SPECIALS) {
     const km = specialKm.get(sp.id) ?? 0;
     if (km < sp.minKm) continue;
-    const fee = specialFee(sp, v, km);
+    const fee = specialFee(sp, v, km, depMs);
     specials.push({ id: sp.id, name: sp.name, country: sp.country, km, fee, modelled: !!sp.fees, note: sp.note, confidence: sp.confidence, asOf: sp.asOf });
   }
   const specialsTotalEur = specials.reduce((s, x) => s + x.fee, 0);
@@ -510,14 +557,19 @@ async function analyse(parts: Part[], req: RouteRequest, id: number, unavoidable
     });
   }
 
-  // --- engedélyköteles / korlátozott szakaszok ---
-  const tAl = Date.now();
-  const alerts = await routeAlerts(
-    edges, fullCoords, fAt,
-    stopVisits.map((x, n) => ({ p: fullCoords[stopIdx[n]], label: x.label, i: stopIdx[n] })),
-    v, o,
-  ).catch(() => []);
-  if (process.env.ROUTER_DEBUG === "1") console.log(`[plan] alerts ${Date.now() - tAl} ms; élek eddig ${tAl - tAn} ms`);
+  // --- engedélyköteles / korlátozott szakaszok (külön tölthető) ---
+  let alertsP: Promise<RouteAlert[]> | undefined;
+  const loadAlerts = () => (alertsP ??= quick ? Promise.resolve([]) : (async () => {
+    const tAl = Date.now();
+    const a = await routeAlerts(
+      edges, fullCoords, fAt,
+      stopVisits.map((x, n) => ({ p: fullCoords[stopIdx[n]], label: x.label, i: stopIdx[n] })),
+      v, o,
+    ).catch(() => [] as RouteAlert[]);
+    if (process.env.ROUTER_DEBUG === "1") console.log(`[plan] alerts ${Date.now() - tAl} ms`);
+    return a;
+  })());
+  if (process.env.ROUTER_DEBUG === "1") console.log(`[plan] élek ${Date.now() - tAn} ms${quick ? " (vázlat)" : ""}`);
 
   // --- irányító pontok a navigációs apphoz: az útvonal „alakját” rögzítő pontok (~6 km tűréssel),
   //     így a személyautós navigáció sem vág át a városon ott, ahol a kamion a körgyűrűn kerül ---
@@ -558,17 +610,30 @@ async function analyse(parts: Part[], req: RouteRequest, id: number, unavoidable
     highways: parts.some((p) => p.kind === "road" && !!p.trip.summary.has_highway),
     ferry: ferries.length > 0,
     tollAccuracy: accuracy,
-    maneuvers,
-    sections: buildSections(edges, ccs, tolledAt, edgeH, edgeCost, fAt, signs),
-    alerts,
+    maneuvers: quick ? [] : maneuvers,
+    sections: quick ? [] : buildSections(edges, ccs, tolledAt, edgeH, edgeCost, fAt, signs),
     visits: stopVisits,
     guides,
   };
   // alap menetrend (szünetek, pihenők, tilalmak, érkezés) – a kliens ugyanezzel számol újra
-  return applyPlan(base, autoPlan(base, o, v.weight), o, v.weight, c);
+  return { route: applyPlan(base, autoPlan(base, o, v.weight), o, v.weight, c), loadAlerts };
 }
 
 export interface PlanResult { routes: RouteResult[]; exclude: Excl[] }
+
+/**
+ * A számítás lépései, ahogy elkészülnek (a felület ezekből tölti fel a panelt):
+ *  - draft:  az útvonal megvan (nyomvonal, km, becsült idő) – az útdíj még közelítő
+ *  - route:  a fő útvonal pontos számítása (útdíj, országok, menetrend, szakaszok)
+ *  - alerts: a fő útvonal engedélyköteles / korlátozott szakaszai
+ *  - done:   minden útvonal (alternatívákkal), a végleges sorrendben; `primary` a fő útvonal új sorszáma
+ */
+export type PlanEvent =
+  | { type: "draft"; route: RouteResult }
+  | { type: "route"; route: RouteResult; more: boolean }
+  | { type: "alerts"; alerts: RouteAlert[] }
+  | { type: "done"; routes: RouteResult[]; primary: number; exclude: Excl[] };
+export type PlanEmit = (e: PlanEvent) => void;
 
 /** a fuvar pontjai alapján: mely feltételes átkelők használhatók, melyek zárulnak le */
 async function crossingContext(req: RouteRequest): Promise<CrossCtx> {
@@ -586,51 +651,75 @@ export async function blockedCrossings(req: Pick<RouteRequest, "waypoints" | "op
   return cx.all.filter((c) => cx.status.get(c.id)?.allowed === false);
 }
 
-export async function planRoutes(req0: RouteRequest): Promise<PlanResult> {
+export async function planRoutes(req0: RouteRequest, emit?: PlanEmit): Promise<PlanResult> {
   // a megállási idők a megállók sorrendjében (a menetrend ebből számol)
   const stopMins = req0.waypoints.filter((w) => !w.via && !w.ferry).map((w) => Math.max(0, Math.min(72 * 60, Number(w.stopMin) || 0)));
   const req: RouteRequest = { ...req0, options: { ...req0.options, stopMins } };
+  const dbg = process.env.ROUTER_DEBUG === "1";
+  const t0 = Date.now();
   const cx = await crossingContext(req);
   const blocked = cx.all.filter((c) => cx.status.get(c.id)?.allowed === false);
   const seg = splitByFerries(req.waypoints);
-  // a szerver 1500 km-es kéréslimitje miatt a hosszú közúti szakaszok darabolva
-  const roadChunks = await Promise.all(seg.roads.map(chunkLong));
-  if (roadChunks.some((c) => c.length > 1)) {
-    const sets = await Promise.all(roadChunks.map((cs) => Promise.all(cs.map((r) => routeRequest(r, req.vehicle, req.options, { alternates: false, blocked })))));
-    const parts: Part[] = [];
-    let ri = 0;
-    let fi = 0;
-    for (const k of seg.order) {
-      if (k === "r") for (const s of sets[ri++]) parts.push({ kind: "road", trip: s.trips[0] });
-      else parts.push({ kind: "ferry", ...seg.ferries[fi++] });
+
+  /** egy útvonal: vázlat → pontos számítás → figyelmeztetések, a lépéseket menet közben kiküldve */
+  const staged = async (parts: Part[], unavoidable: string[], more: boolean): Promise<Analysed> => {
+    if (emit) {
+      const draft = await analyse(parts, req, 0, unavoidable, cx, true);
+      emit({ type: "draft", route: draft.route });
+      if (dbg) console.log(`[plan] vázlat kiküldve ${Date.now() - t0} ms`);
     }
-    const all = sets.flat();
-    const route = await analyse(parts, req, 0, [...new Set(all.flatMap((s) => s.unavoidable))], cx);
-    return { routes: [route], exclude: all.flatMap((s) => s.exclude).slice(0, 50) };
-  }
-  if (!seg.ferries.length) {
-    const tR = Date.now();
+    const exact = await analyse(parts, req, 0, unavoidable, cx);
+    emit?.({ type: "route", route: exact.route, more });
+    if (dbg) console.log(`[plan] pontos fő útvonal ${Date.now() - t0} ms`);
+    return exact;
+  };
+
+  // --- egyszerű eset: nincs komp, és a fuvar belefér a szerver 1500 km-es kéréslimitjébe ---
+  const roadChunks = seg.ferries.length ? null : await Promise.all(seg.roads.map(chunkLong));
+  if (roadChunks && !roadChunks.some((c) => c.length > 1)) {
     const set = await routeRequest(req.waypoints, req.vehicle, req.options, { blocked });
-    if (process.env.ROUTER_DEBUG === "1") console.log(`[plan] routeRequest ${Date.now() - tR} ms, ${set.trips.length} trip`);
+    if (dbg) console.log(`[plan] routeRequest ${Date.now() - t0} ms, ${set.trips.length} trip`);
     // az érdemben (15%-nál jobban) lassabb alternatívákat nem elemezzük végig: nem valódi választás, csak lassítja a számítást
     const fastest = Math.min(...set.trips.map((t) => t.summary.time));
-    const worth = set.trips.filter((t, i) => i === 0 || t.summary.time <= fastest * 1.15).sort((a, b) => a.summary.time - b.summary.time).slice(0, 3);
-    const tA = Date.now();
-    const results = await Promise.all(worth.map((t, i) => analyse([{ kind: "road", trip: t }], req, i, set.unavoidable, cx)));
-    if (process.env.ROUTER_DEBUG === "1") console.log(`[plan] analyse ${Date.now() - tA} ms, ${worth.length} útvonal`);
-    // a leggyorsabb (kamionos menetidő-modell szerint) legyen az első
-    results.sort((a, b) => a.drivingMin - b.drivingMin);
-    return { routes: results.map((r, i) => ({ ...r, id: i })), exclude: set.exclude };
+    const worth = set.trips.filter((t, i) => i === 0 || t.summary.time <= fastest * 1.15).slice(0, 3);
+    const main = await staged([{ kind: "road", trip: worth[0] }], set.unavoidable, worth.length > 1);
+    // a fő útvonal figyelmeztetései és az alternatívák párhuzamosan
+    const [, alts] = await Promise.all([
+      main.loadAlerts().then((alerts) => { main.route.alerts = alerts; emit?.({ type: "alerts", alerts }); }),
+      Promise.all(worth.slice(1).map(async (t, i) => {
+        const a = await analyse([{ kind: "road", trip: t }], req, i + 1, set.unavoidable, cx);
+        a.route.alerts = await a.loadAlerts();
+        return a.route;
+      })),
+    ]);
+    // az első a legjobb idő–távolság arányú: kamionos menetidő + 30 mp minden km-re (ugyanaz a mérce, mint a jelöltek
+    // kiválasztásánál) – egy 100 km-rel hosszabb út csak akkor kerül előre, ha legalább 50 perccel gyorsabb
+    const rank = (r: { drivingMin: number; distanceKm: number }) => r.drivingMin + r.distanceKm * 0.5;
+    const sorted = [main.route, ...alts].sort((a, b) => rank(a) - rank(b));
+    const routes = sorted.map((r, i) => ({ ...r, id: i }));
+    if (dbg) console.log(`[plan] kész ${Date.now() - t0} ms, ${routes.length} útvonal`);
+    emit?.({ type: "done", routes, primary: sorted.indexOf(main.route), exclude: set.exclude });
+    return { routes, exclude: set.exclude };
   }
-  // komppal / vasúttal: a közúti szakaszok külön tervezve, a járat közéjük illesztve
-  const sets = await Promise.all(seg.roads.map((r) => routeRequest(r, req.vehicle, req.options, { alternates: false, blocked })));
+
+  // --- komppal / vasúttal, vagy hosszú (darabolt) fuvar: a közúti szakaszok külön tervezve, egy útvonal ---
+  // (a darabolt fuvarnál az iránytű a durva autós nyomvonal: nem kell darabonként külön autós útvonalat kérni)
+  const roads = roadChunks ?? seg.roads.map((r) => [{ wps: r } as { wps: typeof r; legs?: LngLat[][] }]);
+  const sets = await Promise.all(roads.map((cs) => Promise.all(cs.map((c) => routeRequest(c.wps, req.vehicle, req.options, { alternates: false, blocked, guide: c.legs ? guideFromPath(c.legs) : undefined })))));
+  if (dbg) console.log(`[plan] routeRequest ${Date.now() - t0} ms, ${sets.flat().length} darab`);
   const parts: Part[] = [];
   let ri = 0;
   let fi = 0;
   for (const k of seg.order) {
-    if (k === "r") parts.push({ kind: "road", trip: sets[ri++].trips[0] });
+    if (k === "r") for (const s of sets[ri++]) parts.push({ kind: "road", trip: s.trips[0] });
     else parts.push({ kind: "ferry", ...seg.ferries[fi++] });
   }
-  const route = await analyse(parts, req, 0, [...new Set(sets.flatMap((s) => s.unavoidable))], cx);
-  return { routes: [route], exclude: sets.flatMap((s) => s.exclude).slice(0, 50) };
+  const all = sets.flat();
+  const exclude = all.flatMap((s) => s.exclude).slice(0, 50);
+  const main = await staged(parts, [...new Set(all.flatMap((s) => s.unavoidable))], false);
+  main.route.alerts = await main.loadAlerts();
+  emit?.({ type: "alerts", alerts: main.route.alerts });
+  if (dbg) console.log(`[plan] kész ${Date.now() - t0} ms`);
+  emit?.({ type: "done", routes: [main.route], primary: 0, exclude });
+  return { routes: [main.route], exclude };
 }
