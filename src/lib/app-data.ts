@@ -10,7 +10,13 @@ export interface DriverLinkItem {
   pos?: { lat: number; lon: number; t: number; acc?: number; spd?: number };
 }
 
-export interface SidebarData { pending: number; opened24h: number }
+export interface SidebarData {
+  pending: number; opened24h: number;
+  /** az elmúlt 30 napban mentett fuvarok összesítve */
+  month?: { trips: number; km: number; eur: number };
+  /** a legutóbb módosított fuvar (a „Folytatás” linkhez) */
+  last?: { id: string; name: string };
+}
 
 export const CHANNEL_LABEL: Record<string, string> = {
   whatsapp: "WhatsApp", viber: "Viber", email: "E-mail", sms: "SMS", copy: "Másolva", share: "Megosztva", qr: "QR-kód", open: "Megnyitva",

@@ -8,7 +8,7 @@ import type { SidebarData } from "@/lib/app-data";
 import FeedbackDialog, { openFeedback } from "./FeedbackDialog";
 import LogoutButton from "./LogoutButton";
 import RouteNet from "./RouteNet";
-import { useSidebarData } from "./SideWidgets";
+import { SideLive, useSidebarData } from "./SideWidgets";
 import WelcomeLetter, { openWelcomeLetter } from "./WelcomeLetter";
 import { NAV_ICONS, TOOLS, type NavItem } from "@/lib/nav";
 
@@ -125,6 +125,11 @@ export default function AppShell({ user, children }: { user: ShellUser; children
           {TOOLS.map((n) => <SideLink key={n.href} n={n} active={active(n.href)} data={data} small />)}
         </nav>
 
+        <div className="relative z-10 mt-6 mb-2 flex items-center gap-2 px-3 font-mono text-[10px] font-bold uppercase tracking-[0.3em] text-white/30">
+          <span className="relative flex h-1.5 w-1.5"><span aria-hidden className="absolute inset-0 animate-ping rounded-full bg-[#00ff9d]/70 motion-reduce:hidden" /><span className="relative h-1.5 w-1.5 rounded-full bg-[#00ff9d]" /></span>Most
+        </div>
+        <SideLive data={data} />
+
         {/* a köszönőlevél: bárki bármikor újra elolvashatja */}
         <button onClick={openWelcomeLetter} aria-label="Köszönőlevél megnyitása" className="group relative z-10 mx-auto mt-auto block w-[208px] pt-8 text-left">
           <span className="block font-mono text-[10px] font-bold uppercase tracking-[0.3em] text-white/30 transition group-hover:text-[#00ff9d]">Levél neked ✉</span>
@@ -198,6 +203,8 @@ export default function AppShell({ user, children }: { user: ShellUser; children
                   </Link>
                 ))}
               </nav>
+              <div className="mt-5 mb-2 font-mono text-[10px] font-bold uppercase tracking-[0.3em] text-white/30">Most</div>
+              <SideLive data={data} onNav={close} />
               <div className="mt-5">
                 <Account user={user} onNav={close} />
               </div>
