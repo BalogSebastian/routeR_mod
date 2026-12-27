@@ -155,7 +155,7 @@ function Results({ routes, selected, onSelect, costs, onAddStop, onRemoveStop, o
       <section className="grid grid-cols-2 gap-2">
         <Fact k="Távolság (közúton)" v={km(r.roadKm)} sub={r.ferries.length ? `+ ${km(r.distanceKm - r.roadKm)} komp / vasút` : `ebből díjköteles ${km(r.tollKm)}`} />
         <Fact k="Útdíj (nettó)" v={eur2(r.tollTotalEur)} sub={`${huf(r.tollTotalEur * costs.eurHuf)} · ${r.tollKm > 0 ? eur2(r.tollTotalEur / Math.max(r.tollKm, 1)) + "/díjas km" : ""}`} accent />
-        <Fact k="Várható érkezés" v={dt(r.schedule.arrival)} sub={r.schedule.finish ? `végzés (megállási idővel): ${dt(r.schedule.finish)}` : r.schedule.arrivalLocal ? `helyi idő: ${dt(r.schedule.arrivalLocal)}` : `${r.schedule.totalH.toFixed(1)} óra az indulástól`} />
+        <Fact k="Várható érkezés" v={dt(r.schedule.arrival)} sub={r.schedule.finish ? `végzés (várakozással, megállással): ${dt(r.schedule.finish)}` : r.schedule.arrivalLocal ? `helyi idő: ${dt(r.schedule.arrivalLocal)}` : `${r.schedule.totalH.toFixed(1)} óra az indulástól`} />
         <Fact k="Útdíj-pontosság" v={`~${Math.min(99, Math.round(r.tollConfidence * 100))}%`} sub={r.tollConfidence >= 0.95 ? "hivatalos 2026-os tarifák" : "részben becsült tarifák"} good={r.tollConfidence >= 0.95} />
       </section>
 
@@ -273,7 +273,8 @@ function Results({ routes, selected, onSelect, costs, onAddStop, onRemoveStop, o
           <Stat k="Vezetési idő" v={dur(r.schedule.drivingH * 60)} />
           <Stat k="Összes idő pihenőkkel" v={`${r.schedule.totalH.toFixed(1)} óra`} />
           <Stat k="45 perces szünetek" v={`${r.schedule.breaks45} db`} />
-          <Stat k="Napi pihenők" v={`${r.schedule.dailyRests} db`} />
+          <Stat k="Napi pihenők" v={`${r.schedule.dailyRests - (r.schedule.weeklyRests ?? 0)} db`} />
+          {!!r.schedule.weeklyRests && <Stat k="Heti pihenők" v={`${r.schedule.weeklyRests} db`} />}
           {r.schedule.waitH > 0 && <Stat k="Tilalom miatti várakozás" v={dur(r.schedule.waitH * 60)} />}
           {r.schedule.ferryH > 0 && <Stat k="Komp / vasút (beszállással)" v={dur(r.schedule.ferryH * 60)} />}
           <Stat k="Várható érkezés" v={`${dt(r.schedule.arrival)}${r.schedule.arrivalLocal ? ` (helyi: ${dt(r.schedule.arrivalLocal)})` : ""}`} wide />
@@ -287,7 +288,7 @@ function Results({ routes, selected, onSelect, costs, onAddStop, onRemoveStop, o
           {r.stops.map((st) => (
             <li key={st.id} className={`rounded-lg px-3 py-1.5 ${st.warn ? "bg-red-50 dark:bg-red-950/40" : st.kind === "wait" ? "bg-amber-50 dark:bg-amber-950/30" : st.kind === "ferry" ? "bg-teal-50 dark:bg-teal-950/30" : st.kind === "dwell" ? "bg-sky-50 dark:bg-sky-950/30" : "bg-slate-50 dark:bg-slate-800/60"}`}>
               <div className="flex items-center justify-between gap-2">
-                <span>{KIND[st.kind]}{st.kind !== "break" && st.durH ? ` (${dur(st.durH * 60)})` : ""}{st.anchored ? " 📍" : ""} · {st.day}. nap · {flag(st.country)} ~{Math.round(st.km)}. km</span>
+                <span>{st.weekly ? "🛌 Heti pihenő" : KIND[st.kind]}{st.kind !== "break" && st.durH ? ` (${dur(st.durH * 60)})` : ""}{st.anchored ? " 📍" : ""} · {st.day}. nap · {flag(st.country)} ~{Math.round(st.km)}. km</span>
                 <span className="flex items-center gap-2">
                   <span className="text-xs text-slate-500">{dt(st.time)}</span>
                   {(st.kind === "break" || st.kind === "rest") && <button className="text-slate-400 hover:text-red-600" title="Törlés" onClick={() => onRemoveStop(st.id)}>✕</button>}

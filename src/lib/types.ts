@@ -21,6 +21,8 @@ export interface Waypoint {
   gate?: string;
   /** a megállás hossza ezen a ponton (perc): rakodás, tankolás, várakozás */
   stopMin?: number;
+  /** nyitvatartás ezen a ponton (helyi idő, "HH:MM"); wd: hétvégén zárva. Ha korábban ér oda, a nyitásig vár. */
+  open?: { from: string; to: string; wd?: boolean };
   /** tankolási megálló: a kút azonosítója (lib/fuelprefs.ts); fuelAuto: a terv tette be, nem a felhasználó */
   fuel?: string;
   fuelAuto?: boolean;
@@ -128,6 +130,8 @@ export interface RouteOptions {
   emptyBack?: number;
   /** a megállók (indulás, köztes megállók, érkezés – sorrendben) megállási ideje percben */
   stopMins?: number[];
+  /** ugyanezen megállók nyitvatartása: [nyitás, zárás (perc éjféltől, helyi idő), hétvégén zárva 0/1] vagy null */
+  stopWindows?: ([number, number, number] | null)[];
 }
 
 export interface RouteRequest {
@@ -197,6 +201,8 @@ export interface TripStop {
   /** az útvonal mentén megtett arány 0..1 */
   f: number;
   kind: "break" | "rest" | "wait" | "ferry" | "dwell";
+  /** heti pihenő (24 vagy 45 óra) */
+  weekly?: boolean;
   /** a megálló hossza (óra) */
   durH?: number;
   /** vezetés kezdete óta, óra */
@@ -224,6 +230,8 @@ export interface DriveSchedule {
   waitH: number;
   /** komp / vasút (óra, beszállással) */
   ferryH: number;
+  /** betervezett heti pihenők száma */
+  weeklyRests?: number;
   /** megállási idő a megállóknál (rakodás, tankolás… óra) */
   dwellH?: number;
   /** az érkezés utáni lerakás / megállás vége (ISO), ha a célnál van megállási idő */

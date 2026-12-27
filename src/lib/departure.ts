@@ -1,7 +1,7 @@
 import { applyPlan, autoPlan } from "./schedule";
 import type { CostInputs, RouteOptions, RouteResult } from "./types";
 
-type Sched = Pick<RouteOptions, "departure" | "flexRules" | "waitBans" | "stopMins" | "crew">;
+type Sched = Pick<RouteOptions, "departure" | "flexRules" | "waitBans" | "stopMins" | "stopWindows" | "crew">;
 
 export interface DepartureOption {
   departure: string;
@@ -25,11 +25,14 @@ export function departureOptions(route: RouteResult, sched: Sched, weight: numbe
   const out: DepartureOption[] = [];
   // az útszakaszok időpontjai itt nem kellenek: nélkülük a számítás sokkal gyorsabb
   const lean: RouteResult = { ...route, sections: [] };
+  const endMin = Math.max(0, Number(sched.stopMins?.[sched.stopMins.length - 1]) || 0);
   for (let k = 0; k < hours; k++) {
     const s = { ...sched, departure: iso(t0 + k * H) };
     const r = applyPlan(lean, autoPlan(lean, s, weight), s, weight, costs);
+    // „odaér”: amikor a célnál fogadják – zárva tartó rakodóhelynél a nyitás, nem a kapu elé érkezés
+    const arrival = r.schedule.finish ? iso(isoMs(r.schedule.finish) - endMin * 60000) : r.schedule.arrival;
     out.push({
-      departure: s.departure, arrival: r.schedule.arrival, totalH: (isoMs(r.schedule.arrival) - isoMs(s.departure)) / H,
+      departure: s.departure, arrival, totalH: (isoMs(arrival) - isoMs(s.departure)) / H,
       waitH: r.schedule.waitH, rests: r.schedule.dailyRests, totalEur: r.totalEur, danger: r.warnings.filter((w) => w.severity === "danger").length,
     });
   }

@@ -15,7 +15,7 @@ import { adblueShare, defaultTare, estimateFuel, levelStructures, maxCargo, tare
 import { etaAt, localToUtc } from "@/lib/eta";
 import type { WxPoint, WxStop } from "@/lib/weather";
 import { filterFuel, loadPoiSettings, savePoiSettings, type FuelPoi, type PoiData, type PoiSettings } from "@/lib/pois";
-import { addStop, applyPlan, autoPlan, cumulative, fractionAtHours, hoursAt, pointAtFraction, snapToRoute, type PlanStop } from "@/lib/schedule";
+import { addStop, applyPlan, autoPlan, cumulative, fractionAtHours, hoursAt, pointAtFraction, snapToRoute, type PlanStop, stopWindow } from "@/lib/schedule";
 import { DEFAULT_COSTS, VEHICLE_PRESETS } from "@/lib/presets";
 import { FERRIES, ferryById, ferryWaypoint, SWEDEN_LINES, swedenCrossing, swedenFerryOf, withSwedenFerry } from "@/lib/ferries";
 import { favOf, favsAlong, hasFuelPrefs, mutateFuelPrefs, planFuel, stationId, withFav, type FuelPlan, type FuelPrefs, type PlanStation } from "@/lib/fuelprefs";
@@ -443,9 +443,10 @@ export default function Planner({ initialSaved, initialTrip, initialFuel }: { in
 
   // megállási idők a megállók sorrendjében – módosításkor csak a menetrend számolódik újra, az útvonal nem
   const stopMinsKey = waypoints.filter((w) => w && !w.via && !w.ferry).map((w) => w?.stopMin || 0).join(",");
+  const stopWinKey = JSON.stringify(waypoints.filter((w) => w && !w.via && !w.ferry).map((w) => stopWindow(w)));
   const sched = useMemo(
-    () => ({ departure: options.departure, flexRules: options.flexRules, waitBans: options.waitBans, crew: options.crew, stopMins: stopMinsKey.split(",").map(Number) }),
-    [options.departure, options.flexRules, options.waitBans, options.crew, stopMinsKey],
+    () => ({ departure: options.departure, flexRules: options.flexRules, waitBans: options.waitBans, crew: options.crew, stopMins: stopMinsKey.split(",").map(Number), stopWindows: JSON.parse(stopWinKey) as ([number, number, number] | null)[] }),
+    [options.departure, options.flexRules, options.waitBans, options.crew, stopMinsKey, stopWinKey],
   );
   // gépelés közben a költség-újraszámolás nem akasztja meg a beviteli mezőket
   const dWeight = useDeferredValue(vehicle.weight);
@@ -1097,7 +1098,7 @@ export default function Planner({ initialSaved, initialTrip, initialFuel }: { in
     }
     const body = {
       name,
-      waypoints: routeWps.map((w) => ({ lat: w.lat, lon: w.lon, label: w.label, ...(w.via ? { via: true } : {}), ...(w.ferry ? { ferry: w.ferry } : {}), ...(w.cargo ? { cargo: w.cargo } : {}), ...(w.fuel ? { fuel: w.fuel } : {}), ...(w.fuelAuto ? { fuelAuto: true } : {}), ...(waypoints.find((x) => x && x.lat === w.lat && x.lon === w.lon)?.stopMin ? { stopMin: waypoints.find((x) => x && x.lat === w.lat && x.lon === w.lon)!.stopMin } : {}) })),
+      waypoints: routeWps.map((w) => ({ lat: w.lat, lon: w.lon, label: w.label, ...(w.via ? { via: true } : {}), ...(w.ferry ? { ferry: w.ferry } : {}), ...(w.cargo ? { cargo: w.cargo } : {}), ...(w.fuel ? { fuel: w.fuel } : {}), ...(w.fuelAuto ? { fuelAuto: true } : {}), ...(waypoints.find((x) => x && x.lat === w.lat && x.lon === w.lon)?.stopMin ? { stopMin: waypoints.find((x) => x && x.lat === w.lat && x.lon === w.lon)!.stopMin } : {}) , ...(stopWindow(waypoints.find((x) => x && x.lat === w.lat && x.lon === w.lon)) ? { open: waypoints.find((x) => x && x.lat === w.lat && x.lon === w.lon)!.open } : {}) })),
       vehicle,
       options: { avoidTolls: options.avoidTolls, avoidHighways: options.avoidHighways, flexRules: options.flexRules, waitBans: options.waitBans, departure: options.departure, crew: options.crew, cargoT: options.cargoT, offerEur: options.offerEur, emptyBack: options.emptyBack },
       summary: {
@@ -1185,6 +1186,7 @@ export default function Planner({ initialSaved, initialTrip, initialFuel }: { in
                     onCargo={(k: CargoKind) => w && setWp(i, { ...w, cargo: k })}
                     stopMin={w?.stopMin}
                     onStopMin={(m) => w && setWp(i, { ...w, stopMin: m })}
+                    onOpen={(o) => w && setWp(i, { ...w, open: o })}
                     onRemove={!first && !last ? () => (rawRoutes.length && w ? onWaypointRemove(i) : setWaypoints((ws) => ws.filter((_, j) => j !== i))) : undefined}
                   />
                 );

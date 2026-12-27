@@ -23,6 +23,18 @@ interface Props {
   /** megállási idő ezen a ponton (perc) – rakodás, tankolás, várakozás */
   stopMin?: number;
   onStopMin?: (min: number | undefined) => void;
+  /** nyitvatartás ezen a ponton: ha korábban ér oda, a nyitásig vár */
+  onOpen?: (o: Waypoint["open"]) => void;
+}
+
+/** a Helyeim szabad szöveges nyitvatartásából ("H–P 8–16", "06:00-14:30") kiolvasható idősáv */
+export function parseHours(text: string | undefined): Waypoint["open"] {
+  const m = /(\d{1,2})(?:[:.](\d{2}))?\s*(?:h|ó|óra)?\s*[-–—]\s*(\d{1,2})(?:[:.](\d{2}))?/.exec((text ?? "").replace(/h\s*[-–—]\s*p/gi, " "));
+  if (!m) return undefined;
+  const a = +m[1] * 60 + +(m[2] ?? 0), b = +m[3] * 60 + +(m[4] ?? 0);
+  if (!(a < b && b <= 1440)) return undefined;
+  const p = (v: number) => `${String(Math.floor(v / 60)).padStart(2, "0")}:${String(v % 60).padStart(2, "0")}`;
+  return { from: p(a), to: p(b), ...(/h\s*[-–—]\s*p|hétf|munkanap|mo\s*[-–—]\s*fr|mon/i.test(text ?? "") ? { wd: true } : {}) };
 }
 
 const CARGO_OPTS: [CargoKind, string, string][] = [
@@ -32,7 +44,8 @@ const CARGO_OPTS: [CargoKind, string, string][] = [
   ["none", "– Nincs", "Nincs rakodás (pl. parkoló, telephely)"],
 ];
 
-export default function WaypointInput({ badge, badgeClass, placeholder, value, picking, onChange, onPickToggle, onRemove, cargo, onCargo, stopMin, onStopMin }: Props) {
+export default function WaypointInput({ badge, badgeClass, placeholder, value, picking, onChange, onPickToggle, onRemove, cargo, onCargo, stopMin, onStopMin, onOpen }: Props) {
+  const [hoursOpen, setHoursOpen] = useState(false);
   const [text, setText] = useState(value?.label ?? "");
   /** a billentyűzettel kijelölt találat */
   const [active, setActive] = useState(-1);
@@ -68,7 +81,8 @@ export default function WaypointInput({ badge, badgeClass, placeholder, value, p
     setText(p.name);
     setOpen(false);
     markUsed(p.id);
-    onChange({ lat: p.lat, lon: p.lon, label: `${p.name} — ${p.label}` });
+    const open = parseHours(p.hours);
+    onChange({ lat: p.lat, lon: p.lon, label: `${p.name} — ${p.label}`, ...(open ? { open } : {}) });
   };
 
   const pickResult = (r: Result) => {
@@ -109,7 +123,10 @@ export default function WaypointInput({ badge, badgeClass, placeholder, value, p
     }, 350);
   };
 
+  const op = value?.open;
+  const showHours = !!value && !!cargo && !!onOpen;
   return (
+    <div>
     <div className="relative flex items-center gap-2">
       <span className={`relative z-[1] flex h-[28px] w-[28px] shrink-0 items-center justify-center text-xs font-black text-white ring-4 ring-white dark:ring-slate-900 ${badgeClass}`}>{badge}</span>
       <div className="relative min-w-0 flex-1">
@@ -202,6 +219,20 @@ export default function WaypointInput({ badge, badgeClass, placeholder, value, p
       {onRemove && (
         <button type="button" title="Útpont törlése" onClick={onRemove} className="flex h-[34px] w-6 shrink-0 items-center justify-center text-black/35 hover:text-rose-600"><Ico name="x" className="h-4 w-4" /></button>
       )}
+    </div>
+    {showHours && (op || hoursOpen ? (
+      <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 pl-[36px] text-[11px] text-black/60 dark:text-slate-400">
+        <span title="Ha a kamion a nyitás előtt ér oda, a nyitásig vár; ezzel számol az érkezés és az indulási tanácsadó is. Az ország helyi ideje szerint.">🕒 Nyitva</span>
+        <input type="time" aria-label="Nyitás" value={op?.from ?? ""} onChange={(e) => onOpen!({ from: e.target.value, to: op?.to ?? "16:00", ...(op?.wd ? { wd: true } : {}) })} className="field h-[26px] w-[78px] !px-1 !py-0 !text-[11px]" />
+        <span>–</span>
+        <input type="time" aria-label="Zárás" value={op?.to ?? ""} onChange={(e) => onOpen!({ from: op?.from ?? "08:00", to: e.target.value, ...(op?.wd ? { wd: true } : {}) })} className="field h-[26px] w-[78px] !px-1 !py-0 !text-[11px]" />
+        <label className="flex cursor-pointer items-center gap-1"><input type="checkbox" checked={!!op?.wd} onChange={(e) => onOpen!({ from: op?.from ?? "08:00", to: op?.to ?? "16:00", ...(e.target.checked ? { wd: true } : {}) })} />hétvégén zárva</label>
+        <button type="button" title="Nyitvatartás törlése" onClick={() => { onOpen!(undefined); setHoursOpen(false); }} className="text-black/40 hover:text-rose-600">✕</button>
+        {op && !(op.from < op.to) && <span className="font-bold text-rose-600">A zárás legyen később, mint a nyitás.</span>}
+      </div>
+    ) : (
+      <button type="button" onClick={() => setHoursOpen(true)} className="ml-[36px] mt-0.5 text-[10.5px] text-black/40 underline-offset-2 transition hover:text-black hover:underline dark:text-slate-500">＋ nyitvatartás</button>
+    ))}
     </div>
   );
 }

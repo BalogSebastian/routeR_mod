@@ -11,7 +11,7 @@ const localIso = () => { const d = new Date(); return new Date(d.getTime() - d.g
 
 /** Mikor érdemes indulni: a következő egy hét minden órájára kiszámolt menetrend */
 export default function DepartureCard({ route, sched, weight, costs, onPick }: {
-  route: RouteResult; sched: Pick<RouteOptions, "departure" | "flexRules" | "waitBans" | "stopMins" | "crew">; weight: number; costs: CostInputs; onPick: (departure: string) => void;
+  route: RouteResult; sched: Pick<RouteOptions, "departure" | "flexRules" | "waitBans" | "stopMins" | "stopWindows" | "crew">; weight: number; costs: CostInputs; onPick: (departure: string) => void;
 }) {
   const [from, setFrom] = useState<string | null>(null);
   const [deadline, setDeadline] = useState("");
@@ -46,7 +46,7 @@ export default function DepartureCard({ route, sched, weight, costs, onPick }: {
                 <button type="button" aria-pressed={on} onClick={() => onPick(o.departure)} className={`w-full border-2 p-2.5 text-left transition ${on ? "border-black bg-[#eafff5]" : "border-black/15 bg-white hover:border-black"}`}>
                   <span className="flex items-baseline justify-between gap-2"><span className="text-[12px] font-bold">{labels.join(" · ")}</span><span className="text-[12.5px] font-black tabular-nums">{eur(o.totalEur)}</span></span>
                   <span className="mt-0.5 block text-[14px] font-black tabular-nums">{dt(o.departure)} → {dt(o.arrival)}</span>
-                  <span className="block text-[11.5px] text-black/60">{dur(o.totalH * 60)} az úton{o.rests ? ` · ${o.rests} napi pihenő` : ""}{o.waitH > 0 ? ` · ${dur(o.waitH * 60)} tilalom miatti állás` : ""}{o.danger ? " · figyelmeztetéssel" : ""}</span>
+                  <span className="block text-[11.5px] text-black/60">{dur(o.totalH * 60)} az úton{o.rests ? ` · ${o.rests} napi pihenő` : ""}{o.waitH > 0 ? ` · ${dur(o.waitH * 60)} várakozás (tilalom, nyitás)` : ""}{o.danger ? " · figyelmeztetéssel" : ""}</span>
                 </button>
               </li>
             );
@@ -66,7 +66,7 @@ export default function DepartureCard({ route, sched, weight, costs, onPick }: {
         {days.map((x) => { const i = list.indexOf(x); return i > HOURS - 12 || (i === 0 && days[1] && list.indexOf(days[1]) < 18) ? null : <span key={x.departure} className="absolute" style={{ left: `${(i / HOURS) * 100}%` }}>{dt(x.departure).split(" ")[0]}</span>; })}
       </div>
       <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-black/65">
-        <span><i className="mr-1 inline-block h-2 w-2 bg-[#00c97b]" />akadálytalan</span><span><i className="mr-1 inline-block h-2 w-2 bg-[#ff8a00]" />tilalom miatt áll</span>
+        <span><i className="mr-1 inline-block h-2 w-2 bg-[#00c97b]" />akadálytalan</span><span><i className="mr-1 inline-block h-2 w-2 bg-[#ff8a00]" />várakozik (tilalom, nyitás)</span>
         {list.some((x) => x.danger) && <span><i className="mr-1 inline-block h-2 w-2 bg-red-500" />szabályba ütközik</span>}<span><i className="mr-1 inline-block h-2 w-2 bg-black" />a beállított indulás</span>
       </div>
       <p className="mt-2 text-[11px] leading-snug text-black/55">Kattints egy javaslatra vagy oszlopra, és azzal az indulással számol tovább. A forgalmi dugókat nem ismeri.</p>

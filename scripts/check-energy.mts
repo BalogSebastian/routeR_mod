@@ -109,4 +109,41 @@ ok("lehetetlen határidőnél nincs javaslat", adviseDeparture(list, "2027-01-11
   const t0 = Date.now(); const bb = bestOrder(big);
   ok("12 megálló is gyors", Date.now() - t0 < 1500 && new Set(bb.order).size === 14 && bb.cost <= bb.before, `${Date.now() - t0} ms`);
 }
+
+// --- nyitvatartás és heti pihenő ---
+{
+  const { applyPlan, autoPlan, stopWindow, hhmm } = await import("../src/lib/schedule");
+  const { parseHours } = await import("../src/components/WaypointInput");
+  const road = (km: number, cc = "PL") => ({ ...mk(), distanceKm: km, roadKm: km, drivingMin: (km / 78) * 60, profile: [[0, 0], [1, km / 78]], countries: [{ country: cc, startKm: 0, km, tollKm: 0, toll: 0, enter: "", leave: "" }], visits: [{ n: 0, f: 0, label: "A", cargo: "load" }, { n: 1, f: 1, label: "B", cargo: "unload" }] }) as unknown as RouteResult;
+  const go = (km: number, o: object = {}, cc = "PL") => { const s = { departure: "2027-01-12T06:00", flexRules: true, waitBans: false, stopMins: [0, 0], ...o }; const r = road(km, cc); return applyPlan(r, autoPlan(r, s, 40), s, 40, DEFAULT_COSTS); };
+  const base = go(600);
+  ok("nyitvatartáson belül érkezve nincs várakozás", go(600, { stopWindows: [null, [480, 960, 1]] }).schedule.totalH === base.schedule.totalH);
+  const early = go(600, { departure: "2027-01-12T20:00", stopWindows: [null, [480, 960, 0]], stopMins: [0, 60] });
+  ok("zárás után érkezve reggel 8-ig vár, utána rakodik", early.schedule.finish === "2027-01-13T09:00", `${early.schedule.arrival} → ${early.schedule.finish}`);
+  const fri = go(600, { departure: "2027-01-15T06:00", stopWindows: [null, [480, 720, 1]] });
+  ok("péntek délután, hétvégén zárva: hétfő 8:00", fri.schedule.finish === "2027-01-18T08:00", String(fri.schedule.finish));
+  ok("ugyanez hétvégi nyitvatartással: szombat 8:00", go(600, { departure: "2027-01-15T06:00", stopWindows: [null, [480, 720, 0]] }).schedule.finish === "2027-01-16T08:00");
+  const ro = go(600, { departure: "2027-01-12T20:00", stopWindows: [null, [480, 960, 0]] }, "RO");
+  ok("Romániában a helyi 8:00 a mi időnk szerint 7:00", ro.schedule.finish === "2027-01-13T07:00", String(ro.schedule.finish));
+  ok("ha a felrakó csak 10-kor nyit, a 6 órás indulás 4 órát vár", Math.abs(go(600, { stopWindows: [[600, 960, 0], null] }).schedule.totalH - base.schedule.totalH - 4) < 0.02);
+  ok("nyitvatartás beolvasása", stopWindow({ open: { from: "08:00", to: "16:30" } })?.join() === "480,990,0" && stopWindow({ open: { from: "16:00", to: "08:00" } }) === null && hhmm("7:5") === null);
+  ok("Helyeim szövegből", JSON.stringify(parseHours("H–P 8–16")) === '{"from":"08:00","to":"16:00","wd":true}' && parseHours("06:00-14:30")?.to === "14:30" && parseHours("előre egyeztetve") === undefined, JSON.stringify(parseHours("H–P 8–16")));
+  {
+    const sch = { departure: "2027-01-11T00:00", flexRules: true, waitBans: false, stopMins: [0, 60], stopWindows: [null, [480, 960, 1]] as ([number, number, number] | null)[] };
+    const opts = departureOptions(road(600), sch, 40, DEFAULT_COSTS, "2027-01-11T00:00", 168);
+    const adv = adviseDeparture(opts);
+    ok("a tanácsadó a nyitást nézi: minden „odaérés” nyitvatartásban van, hétköznap", opts.every((x) => { const d = new Date(isoMs(x.arrival)); const m = d.getUTCHours() * 60 + d.getUTCMinutes(); return m >= 480 && m <= 960 && d.getUTCDay() % 6 !== 0; }));
+    ok("a legrövidebb út nem vár nyitásra", !!adv.shortest && adv.shortest.waitH < 0.02 && Math.abs(adv.shortest.totalH - base.schedule.totalH) < 0.02, `${adv.shortest?.departure} → ${adv.shortest?.arrival}`);
+    ok("péntek esti indulás hétfő reggelre ér oda", opts.find((x) => x.departure === "2027-01-15T18:00")?.arrival === "2027-01-18T08:00");
+  }
+  const w0 = go(4200), w1 = go(6000), w2 = go(9000, { crew: 2 });
+  ok("4200 km (53,8 ó): nem kell heti pihenő", !w0.schedule.weeklyRests && !w0.warnings.some((x) => /heti/i.test(x.text)));
+  const wk = w1.stops.filter((x) => x.weekly);
+  ok("6000 km (76,9 ó): egy heti pihenő, legfeljebb 56 óra vezetés után", w1.schedule.weeklyRests === 1 && wk.length === 1 && wk[0].atH <= 56.01 && wk[0].durH === 24, wk.map((x) => x.atH.toFixed(1)).join());
+  ok("a heti pihenő 6 × 24 órán belül elkezdődik", (isoMs(wk[0].time) - isoMs("2027-01-12T06:00")) / 3600_000 <= 144.01);
+  ok("szigorú szabályokkal 45 órás", go(6000, { flexRules: false }).stops.find((x) => x.weekly)?.durH === 45);
+  const wk2 = w2.stops.filter((x) => x.weekly);
+  ok("két sofőrrel 112 óra a heti keret, és 144 órán belül heti pihenő", wk2.length === 1 && wk2[0].atH <= 112.01 && (isoMs(wk2[0].time) - isoMs("2027-01-12T06:00")) / 3600_000 <= 144.01, wk2.map((x) => x.atH.toFixed(1)).join());
+  ok("betervezett heti pihenőnél tájékoztatás, nem figyelmeztetés", w1.warnings.some((x) => /Heti pihenő betervezve/.test(x.text)) && !w1.warnings.some((x) => /meghaladja a heti/.test(x.text)));
+}
 console.log(bad ? `\n${bad} HIBA` : "\nminden rendben"); process.exit(bad ? 1 : 0);

@@ -7,7 +7,7 @@ import { buildZones, inZone } from "./zones";
 import { activeCrossings, cargoOf, crossingAllowed, nearestOnLine, passesKm } from "./crossings";
 import { waypointCountries } from "./wpcountry";
 import { chunkLong } from "./longroute";
-import { applyPlan, autoPlan } from "./schedule";
+import { applyPlan, autoPlan, stopWindow } from "./schedule";
 import { buildSections, truckSpeed, type SignAt } from "./sections";
 import { DEFAULT_COSTS } from "./presets";
 import { routeAlerts } from "./restrictions";
@@ -674,7 +674,8 @@ export async function blockedCrossings(req: Pick<RouteRequest, "waypoints" | "op
 export async function planRoutes(req0: RouteRequest, emit?: PlanEmit): Promise<PlanResult> {
   // a megállási idők a megállók sorrendjében (a menetrend ebből számol)
   const stopMins = req0.waypoints.filter((w) => !w.via && !w.ferry).map((w) => Math.max(0, Math.min(72 * 60, Number(w.stopMin) || 0)));
-  const req: RouteRequest = { ...req0, options: { ...req0.options, stopMins } };
+  const stopWindows = req0.waypoints.filter((w) => !w.via && !w.ferry).map((w) => stopWindow(w));
+  const req: RouteRequest = { ...req0, options: { ...req0.options, stopMins, stopWindows } };
   const dbg = process.env.ROUTER_DEBUG === "1";
   const t0 = Date.now();
   const cx = await crossingContext(req);

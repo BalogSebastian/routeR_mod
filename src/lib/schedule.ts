@@ -14,6 +14,8 @@ export interface PlanStop {
   reduced?: boolean;
   /** valós kamionparkoló, ahová a megállót illesztettük */
   place?: string;
+  /** heti pihenő */
+  weekly?: boolean;
 }
 
 const BREAK_H = 0.75;
@@ -24,7 +26,27 @@ const MAX_DAY_H = 9;
 const EXT_DAY_H = 10;
 const H_MS = 3600_000;
 
-type SchedOpts = Pick<RouteOptions, "departure" | "flexRules" | "waitBans" | "stopMins" | "crew">;
+type SchedOpts = Pick<RouteOptions, "departure" | "flexRules" | "waitBans" | "stopMins" | "stopWindows" | "crew">;
+
+/** heti szabályok: 56 óra vezetés (sofőrönként), és legkésőbb 6 × 24 óra után heti pihenő (45 óra, csökkentve 24) */
+const WEEK_DRIVE_H = 56;
+const WEEK_SPAN_H = 144;
+const WEEK_REST_H = 45;
+const WEEK_REST_REDUCED_H = 24;
+const DAY_MS = 86400_000;
+
+/** "HH:MM" → perc éjféltől; hibás érték: null */
+export function hhmm(s: string | undefined): number | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(s ?? "");
+  if (!m) return null;
+  const v = +m[1] * 60 + +m[2];
+  return +m[1] <= 24 && +m[2] < 60 && v <= 1440 ? v : null;
+}
+/** a megálló nyitvatartása a menetrend formátumában (érvénytelen vagy üres: null) */
+export function stopWindow(w: { open?: { from: string; to: string; wd?: boolean } } | null | undefined): [number, number, number] | null {
+  const a = hhmm(w?.open?.from), b = hhmm(w?.open?.to);
+  return a !== null && b !== null && b > a ? [a, b, w!.open!.wd ? 1 : 0] : null;
+}
 
 /** két sofőr: a jármű 18 (hetente 2× 20) órát mehet, és az előző pihenő végétől 30 órán belül 9 óra pihenő kell */
 const CREW_DAY_H = 18;
@@ -149,6 +171,7 @@ interface SimOut {
   /** megállási idő a megállóknál (óra) és ebből a munkaidőnek számító rész */
   dwellH: number;
   dwellWorkH: number;
+  weeklyRests: number;
   /** a célnál töltött megállási idő vége (ha van) */
   finish?: number;
 }
@@ -202,6 +225,13 @@ function simulate(route: RouteResult, plan: PlanStop[] | null, o: SchedOpts, wei
   let dayLimit = DAY_H;
   /** az utolsó napi pihenő vége (két sofőrnél innen számít a 30 óra) */
   let periodStart = depMs;
+  /** a heti számlálók: az indulást friss hétnek vesszük (a sofőr előéletét nem ismerjük) */
+  let weekStart = depMs;
+  let weekDrive = 0;
+  let weeklyRests = 0;
+  const WEEK_H = WEEK_DRIVE_H * (crew ? 2 : 1);
+  const WEEKLY_REST = flex ? WEEK_REST_REDUCED_H : WEEK_REST_H;
+  const weekReset = () => { weekStart = t; weekDrive = 0; };
   let breaks = 0;
   let rests = 0;
   let waitH = 0;
@@ -242,6 +272,7 @@ function simulate(route: RouteResult, plan: PlanStop[] | null, o: SchedOpts, wei
     waitedIn.add(cc);
     waitH += dh;
     t = until;
+    if (dh >= WEEKLY_REST) weekReset();
     if (dh >= REDUCED_REST_H) { sinceBreak = 0; dayDrive = 0; dayLimit = DAY_H; rests++; periodStart = t; }
     else if (dh >= BREAK_H) sinceBreak = 0;
   };
@@ -271,6 +302,7 @@ function simulate(route: RouteResult, plan: PlanStop[] | null, o: SchedOpts, wei
       t += dh * H_MS;
       sinceBreak += dh;
       dayDrive += dh;
+      weekDrive += dh;
       if (fEnd <= f + 1e-12 && dh <= 0) {
         // nincs előrehaladás (pl. tilalom kezdetén): várakozás következik
         if (waitBans) { const end = banEndAt(cc, t + 1000, weight); if (end) { doWait(end, cc); continue; } }
@@ -287,19 +319,22 @@ function simulate(route: RouteResult, plan: PlanStop[] | null, o: SchedOpts, wei
     t += BREAK_H * H_MS;
     sinceBreak = 0;
   };
-  const doRest = (id: string, reducedWanted: boolean, place?: string) => {
+  const doRest = (id: string, reducedWanted: boolean, place?: string, weekly = false) => {
     const warn = checkSeg();
     if (warn) hardWarnings.push(warn);
-    const reduced = !crew && reducedWanted && reducedUsed < 3;
+    const reduced = !weekly && !crew && reducedWanted && reducedUsed < 3;
     if (reduced) reducedUsed++;
-    const dur = reduced ? REDUCED_REST_H : FULL_REST_H;
-    stops.push(mkStop(id, "rest", dur, { warn, place: place ?? (crew ? "Napi pihenő (két sofőrrel 9 óra, álló járműben)" : reduced ? "Csökkentett (9 órás) napi pihenő" : undefined) }));
+    const dur = weekly ? WEEKLY_REST : reduced ? REDUCED_REST_H : FULL_REST_H;
+    const text = weekly ? (flex ? "Csökkentett heti pihenő (24 óra) – a kiesést a 3. hét végéig pótolni kell" : "Heti pihenő (45 óra) – nem tölthető a fülkében")
+      : crew ? "Napi pihenő (két sofőrrel 9 óra, álló járműben)" : reduced ? "Csökkentett (9 órás) napi pihenő" : undefined;
+    stops.push(mkStop(id, "rest", dur, { warn, place: place ?? text, ...(weekly ? { weekly: true } : {}) }));
     rests++;
     t += dur * H_MS;
     sinceBreak = 0;
     dayDrive = 0;
     dayLimit = DAY_H;
     periodStart = t;
+    if (weekly) { weeklyRests++; weekReset(); }
     return reduced;
   };
   const doFerry = (fr: RouteResult["ferries"][number]) => {
@@ -310,6 +345,7 @@ function simulate(route: RouteResult, plan: PlanStop[] | null, o: SchedOpts, wei
     segs.push({ f0: fr.f0, f1: fr.f1, t0, t1: t, h0: hoursAt(route, fr.f0), ferry: true });
     const restOnBoard = fr.berth && dur >= FULL_REST_H;
     stops.push({ ...mkStop(`f${fr.id}`, "ferry", dur), place: `${fr.kind === "rail" ? "🚆" : "⛴"} ${fr.from} → ${fr.to}${restOnBoard ? " · napi pihenő a fedélzeten (fekhely)" : dur >= BREAK_H ? " · szünetnek számít" : ""}` });
+    if (restOnBoard && dur >= WEEKLY_REST) weekReset();
     if (restOnBoard) { sinceBreak = 0; dayDrive = 0; dayLimit = DAY_H; rests++; periodStart = t; }
     else if (dur >= BREAK_H) sinceBreak = 0;
     f = fr.f1;
@@ -325,21 +361,53 @@ function simulate(route: RouteResult, plan: PlanStop[] | null, o: SchedOpts, wei
   const minsOf = (n: number) => Math.max(0, Number(o.stopMins?.[n]) || 0);
   type Visit = NonNullable<RouteResult["visits"]>[number];
   /** megállás: a rakodás munkaidő (nem szünet); a rakodás nélküli megállás (parkoló, telephely) szünetnek / pihenőnek számít */
+  const windowOf = (n: number) => { const w = o.stopWindows?.[n]; return w && w[1] > w[0] ? w : null; };
+  /** mikor kezdhet rakodni, ha `at`-kor ér oda: nyitva → azonnal, különben a következő nyitás (az ország helyi ideje szerint) */
+  const openAt = (vis: Visit, at: number): number => {
+    const w = windowOf(vis.n);
+    if (!w) return at;
+    const tz = (TZ_OFFSET[countryAtF(Math.min(vis.f, 0.999999))] ?? 0) * H_MS;
+    const local = at + tz;
+    const d0 = Math.floor(local / DAY_MS) * DAY_MS;
+    for (let k = 0; k < 9; k++) {
+      const day = d0 + k * DAY_MS;
+      const dow = new Date(day).getUTCDay();
+      if (w[2] && (dow === 0 || dow === 6)) continue;
+      // a zárás előtt beérkezőt még fogadják
+      if (local <= day + w[1] * 60000) return Math.max(local, day + w[0] * 60000) - tz;
+    }
+    return at;
+  };
+  /** megállás: a rakodás munkaidő (nem szünet); a rakodás nélküli megállás (parkoló, telephely) szünetnek / pihenőnek számít */
   const doDwell = (vis: Visit, atEnd = false) => {
     const h = minsOf(vis.n) / 60;
+    // nyitásra várás: pihenőidőnek számít (a sofőr szabadon rendelkezik az idejével)
+    const opens = openAt(vis, t);
+    const wait = (opens - t) / H_MS;
+    if (wait > 1 / 60) {
+      stops.push(mkStop(`o${vis.n}`, "wait", wait, { place: `Nyitásra vár – ${vis.label}` }));
+      waitH += wait;
+      if (atEnd) finish = opens;
+      else {
+        t = opens;
+        if (wait >= WEEKLY_REST) weekReset();
+        if (wait >= REDUCED_REST_H) { sinceBreak = 0; dayDrive = 0; dayLimit = DAY_H; rests++; periodStart = t; }
+        else if (wait >= BREAK_H) sinceBreak = 0;
+      }
+    }
     if (h <= 0) return;
-    stops.push(mkStop(`d${vis.n}`, "dwell", h, { place: `${vis.label} – ${CARGO_TXT[vis.cargo] ?? "megállás"}` }));
+    stops.push({ ...mkStop(`d${vis.n}`, "dwell", h, { place: `${vis.label} – ${CARGO_TXT[vis.cargo] ?? "megállás"}` }), ...(atEnd ? { time: iso(opens) } : {}) });
     dwellH += h;
     const restLike = vis.cargo === "none" || h >= REDUCED_REST_H;
     if (!restLike) dwellWorkH += h;
-    if (atEnd) { finish = t + h * H_MS; return; }
+    if (atEnd) { finish = opens + h * H_MS; return; }
     t += h * H_MS;
     if (h >= REDUCED_REST_H) { sinceBreak = 0; dayDrive = 0; dayLimit = DAY_H; rests++; periodStart = t; }
     else if (restLike && h >= BREAK_H) sinceBreak = 0;
   };
   const startVisit = visits.find((x) => x.n === 0);
   const endVisit = visits.length > 1 ? visits[visits.length - 1] : undefined;
-  const midVisits = visits.filter((x) => x !== startVisit && x !== endVisit && minsOf(x.n) > 0).sort((a, b) => a.f - b.f);
+  const midVisits = visits.filter((x) => x !== startVisit && x !== endVisit && (minsOf(x.n) > 0 || !!windowOf(x.n))).sort((a, b) => a.f - b.f);
   if (startVisit) doDwell(startVisit);
 
   if (plan) {
@@ -358,7 +426,7 @@ function simulate(route: RouteResult, plan: PlanStop[] | null, o: SchedOpts, wei
       const st = ev.stop!;
       const before = stops.length;
       if (st.kind === "break") doBreak(st.id, st.place);
-      else doRest(st.id, !!st.reduced && flex, st.place);
+      else doRest(st.id, !!st.reduced && flex, st.place, !!st.weekly);
       const s = stops[before];
       if (s) s.anchored = !!st.anchor;
       outPlan.push({ ...st, f: ev.f });
@@ -392,7 +460,10 @@ function simulate(route: RouteResult, plan: PlanStop[] | null, o: SchedOpts, wei
       // két sofőr: a pihenőnek az előző vége után 21 órával el kell kezdődnie (30 − 9), akármennyi volt közben az állás
       const hSpan = crew ? hNow + Math.max(0, CREW_SPAN_H - REDUCED_REST_H - (t - periodStart) / H_MS) : Infinity;
       const hDay = Math.min(hNow + (dayLimit - dayDrive), hSpan);
-      const hStop = Math.min(hBreak, hDay);
+      // heti korlát: 56 óra vezetés, és az előző heti pihenő után legkésőbb 144 órával újabb heti pihenő
+      const elapsedWeek = (t - weekStart) / H_MS;
+      const hWeek = hNow + Math.max(0, Math.min(WEEK_H - weekDrive, WEEK_SPAN_H - elapsedWeek));
+      const hStop = Math.min(hBreak, hDay, hWeek);
       // köztes megálló a következő szünet / komp előtt: odáig vezetünk, és ott megállunk
       if (nextVisit && hVisit <= hStop + 1e-9 && hVisit <= hFerry && hVisit < hTotal - 1e-6) {
         driveTo(nextVisit.f);
@@ -413,7 +484,14 @@ function simulate(route: RouteResult, plan: PlanStop[] | null, o: SchedOpts, wei
       // a vezetés közben tilalom miatti várakozás volt: újratervezés innen
       if (rests !== restsBefore || hoursAt(route, f) < hStop - 1e-3) continue;
       const id = `a${outPlan.length}`;
-      if (hDay <= hBreak + 1e-6) {
+      // a napi pihenő helyett heti: ha a következő műszak (a következő napi pihenőig) már nem férne bele a heti keretbe,
+      // úgyis kellene heti pihenő – a napi pihenő helyére téve az egyben a napi pihenőt is kiváltja
+      const nextShift = Math.min(hTotal - hoursAt(route, f), DAY_H);
+      const weekEnds = weekDrive + nextShift > WEEK_H + 1e-6 || (t - weekStart) / H_MS + FULL_REST_H + nextShift * (crew ? 1 : 1 + BREAK_H / MAX_CONT_H) > WEEK_SPAN_H;
+      if (hWeek <= Math.min(hBreak, hDay) + 1e-6 || (hDay <= hBreak + 1e-6 && weekEnds)) {
+        doRest(id, false, undefined, true);
+        outPlan.push({ id, kind: "rest", f, weekly: true });
+      } else if (hDay <= hBreak + 1e-6) {
         const reduced = doRest(id, flex);
         outPlan.push({ id, kind: "rest", f, reduced });
       } else {
@@ -431,7 +509,7 @@ function simulate(route: RouteResult, plan: PlanStop[] | null, o: SchedOpts, wei
   }
   const arrival = t;
   if (endVisit) doDwell(endVisit, true);
-  return { stops, plan: outPlan, segs, arrival, breaks, rests, waitH, ferryH, waitedIn, hardWarnings, extUsed, reducedUsed, dwellH, dwellWorkH, finish };
+  return { stops, plan: outPlan, segs, arrival, breaks, rests, waitH, ferryH, waitedIn, hardWarnings, extUsed, reducedUsed, dwellH, dwellWorkH, weeklyRests, finish };
 }
 
 /** automatikus szünet- és pihenőterv (EU 561/2006, a legkorábbi jogszerű érkezéshez) */
@@ -468,11 +546,13 @@ export function applyPlan(route: RouteResult, plan: PlanStop[], o: SchedOpts, we
   );
   const drivingH = hoursAt(route, 1);
   const ruleWarnings: BanWarning[] = sim.hardWarnings.map((text) => ({ country: "EU", severity: "danger", text: `Pihenőidő-szabály (EU 561/2006): ${text}.` }));
-  if (o.crew === 2 ? drivingH > 112 : drivingH > 56) ruleWarnings.push({ country: "EU", severity: "warn", text: o.crew === 2
+  // kézi tervnél hiányozhat a heti pihenő; az automatikus terv maga beteszi
+  if (!sim.weeklyRests && (o.crew === 2 ? drivingH > 112 : drivingH > 56)) ruleWarnings.push({ country: "EU", severity: "warn", text: o.crew === 2
     ? `A vezetési idő (${drivingH.toFixed(1)} óra) két sofőrrel is meghaladja a heti 2 × 56 órát – heti pihenő szükséges.`
     : `A vezetési idő (${drivingH.toFixed(1)} óra) meghaladja a heti 56 órát – két sofőr vagy heti pihenő szükséges.` });
   const totalH = ((sim.finish ?? sim.arrival) - depMs) / H_MS;
-  if (totalH > 6 * 24) ruleWarnings.push({ country: "EU", severity: "warn", text: "Az út 6 napnál hosszabb: heti pihenőidő (45 / 24 óra) is szükséges – ez nincs betervezve." });
+  if (!sim.weeklyRests && totalH > 6 * 24) ruleWarnings.push({ country: "EU", severity: "warn", text: "Az út 6 napnál hosszabb: heti pihenőidő (45 / 24 óra) is szükséges – ez nincs betervezve." });
+  if (sim.weeklyRests) ruleWarnings.push({ country: "EU", severity: "info", text: `Heti pihenő betervezve (${sim.weeklyRests} db). Úgy számolunk, hogy a sofőr induláskor friss heti pihenő után van; ha nem, a heti pihenő korábban esedékes.` });
 
   const calendarDays = Math.max(1, Math.ceil(totalH / 24 - 1e-6));
   const workH = drivingH + sim.breaks * BREAK_H + sim.waitH * 0 + sim.dwellWorkH + (route.ferries ?? []).reduce((s, f) => s + f.checkInH, 0);
@@ -494,7 +574,7 @@ export function applyPlan(route: RouteResult, plan: PlanStop[], o: SchedOpts, we
       drivingH, breaks45: sim.breaks, dailyRests: sim.rests, totalH, days: calendarDays,
       arrival: iso(sim.arrival),
       arrivalLocal: off ? iso(sim.arrival + off * H_MS) : undefined,
-      waitH: sim.waitH, ferryH: sim.ferryH,
+      waitH: sim.waitH, ferryH: sim.ferryH, weeklyRests: sim.weeklyRests,
       dwellH: sim.dwellH,
       finish: sim.finish ? iso(sim.finish) : undefined,
     },
