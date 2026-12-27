@@ -5,11 +5,17 @@ import { eur, km } from "@/lib/format";
 import { getUser } from "@/lib/server/auth";
 import { getDb } from "@/lib/server/models";
 import { TOOLS } from "@/lib/nav";
+import { CountUp, HeroConsole } from "@/components/app/DashLive";
+import { cetNow, upcomingHolidays } from "@/lib/bans";
+import { COUNTRY_NAMES } from "@/lib/country-names";
+import { DIESEL } from "@/lib/pois";
+import { docAlerts, type VehicleDocs } from "@/lib/trip-status";
 
 export default async function Dashboard() {
   const u = (await getUser())!;
   const { Trip, Settings } = await getDb();
-  const [recent, agg, settings, history] = await Promise.all([
+  const nowIso = new Date(cetNow()).toISOString().slice(0, 16);
+  const [recent, agg, settings, history, activeN, nextTrip] = await Promise.all([
     Trip.find({ userId: u._id }).sort({ favorite: -1, updatedAt: -1 }).limit(6).select("name summary waypoints favorite updatedAt").lean(),
     Trip.aggregate<{ n: number; km: number; eur: number; toll: number }>([
       { $match: { userId: u._id } },
@@ -17,6 +23,8 @@ export default async function Dashboard() {
     ]),
     Settings.findOne({ userId: u._id }).lean(),
     Trip.find({ userId: u._id }).sort({ createdAt: -1 }).limit(300).select("summary waypoints createdAt").lean(),
+    Trip.countDocuments({ userId: u._id, status: "active" }),
+    Trip.findOne({ userId: u._id, status: { $nin: ["cancelled", "done", "invoiced"] }, "options.departure": { $gt: nowIso } }).sort({ "options.departure": 1 }).select("name waypoints options.departure").lean(),
   ]);
 
   // havi bontás (utolsó 6 hónap) és leggyakoribb útvonalak
@@ -46,10 +54,29 @@ export default async function Dashboard() {
   }));
   const first = u.name.split(" ")[0];
   const stats = [
-    { k: "Mentett fuvar", v: String(a.n) },
-    { k: "Összes tervezett út", v: km(a.km) },
-    { k: "Átlagos fuvarköltség", v: a.n ? eur(a.eur) : "–" },
-    { k: "Útdíj összesen", v: a.n ? eur(a.toll) : "–" },
+    { k: "Mentett fuvar", n: a.n, unit: "" },
+    { k: "Összes tervezett út", n: Math.round(a.km), unit: " km" },
+    { k: "Átlagos fuvarköltség", n: Math.round(a.eur), unit: " €" },
+    { k: "Útdíj összesen", n: Math.round(a.toll), unit: " €" },
+  ];
+  // élő műszerfal és futó hírsáv: csak valós adat (saját fuvarok, gázolajárak, ünnepnapok)
+  const today = nowIso.slice(0, 10);
+  const docN = docAlerts(fleet as unknown as { name: string; docs?: VehicleDocs }[], today, 30).length;
+  const nextEnds = nextTrip ? tripEnds(nextTrip.waypoints) : null;
+  const consoleData = {
+    active: activeN, docs: docN, fleet: fleet.length,
+    ...(nextTrip && nextEnds ? { next: { id: String(nextTrip._id), name: nextTrip.name, route: `${nextEnds.from} → ${nextEnds.to}`, dep: String((nextTrip.options as { departure?: string })?.departure).slice(0, 16) } } : {}),
+  };
+  const cheap = Object.entries(DIESEL.diesel).map(([cc, p]) => ({ cc, net: p.net })).filter((x) => x.net > 0 && !["MT", "CY"].includes(x.cc)).sort((x, y) => x.net - y.net);
+  const hol = upcomingHolidays(cetNow(), 21)[0];
+  const thisMonth = months[months.length - 1];
+  const ticker = [
+    ...cheap.slice(0, 4).map((x) => `Gázolaj · ${COUNTRY_NAMES[x.cc] ?? x.cc} ${x.net.toFixed(3).replace(".", ",")} €/l nettó`),
+    ...(cheap.find((x) => x.cc === "HU") ? [`Gázolaj · Magyarország ${cheap.find((x) => x.cc === "HU")!.net.toFixed(3).replace(".", ",")} €/l nettó`] : []),
+    ...(hol ? [`Ünnepnap ${new Date(hol.day).toLocaleDateString("hu-HU", { month: "long", day: "numeric", timeZone: "UTC" })} · ${hol.ccs.map((c) => COUNTRY_NAMES[c] ?? c).slice(0, 5).join(", ")}${hol.ccs.length > 5 ? ` +${hol.ccs.length - 5}` : ""}`] : []),
+    ...(thisMonth.n ? [`Ebben a hónapban ${thisMonth.n} fuvar · ${km(thisMonth.km)} · ${eur(thisMonth.eur)}`] : []),
+    ...(activeN ? [`${activeN} fuvar úton`] : []),
+    ...(topRoutes[0] ? [`Leggyakoribb útvonalad · ${topRoutes[0].label}`] : []),
   ];
 
   const icons = [
@@ -64,51 +91,75 @@ export default async function Dashboard() {
 
   return (
     <div className="space-y-8">
-      {/* fejléc: fekete panel élő útvonalhálózattal */}
-      <section className="rr-up relative overflow-hidden bg-[#050505] px-6 py-9 text-white md:px-10 md:py-12">
-        <RouteNet id="dash" truck dim={0.85} />
-        <div className="relative z-10 flex flex-wrap items-end justify-between gap-8">
-          <div>
+      {/* fejléc: fekete panel élő útvonalhálózattal, műszerfallal és futó hírsávval */}
+      <section className="rr-up relative overflow-hidden border-2 border-black bg-[#050505] text-white shadow-[10px_10px_0_0_#00ff9d]">
+        <RouteNet id="dash" truck dim={0.9} />
+        <div aria-hidden className="rr-scan pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-transparent via-[#00ff9d]/[0.07] to-transparent" />
+        <div aria-hidden className="pointer-events-none absolute -right-6 -top-10 select-none font-black leading-none text-transparent opacity-[0.07] [-webkit-text-stroke:2px_#00ff9d] text-[clamp(9rem,22vw,19rem)]" style={{ fontFamily: "var(--font-brand)" }}>R</div>
+        {(["left-3 top-3 border-l-2 border-t-2", "right-3 top-3 border-r-2 border-t-2", "left-3 bottom-[52px] border-b-2 border-l-2", "right-3 bottom-[52px] border-b-2 border-r-2"]).map((c) => <span key={c} aria-hidden className={`pointer-events-none absolute h-5 w-5 border-[#00ff9d] ${c}`} />)}
+        <div className="relative z-10 grid items-center gap-x-10 gap-y-8 px-6 pb-10 pt-10 md:px-12 md:pb-14 md:pt-14 xl:grid-cols-[minmax(0,1fr)_360px]">
+          <div className="min-w-0">
             <div className="flex items-center gap-3">
-              <span className="h-[2px] w-10 bg-[#00ff9d]" />
+              <span className="h-[3px] w-12 bg-[#00ff9d]" />
               <span className="font-mono text-[11px] font-bold uppercase tracking-[0.35em] text-[#00ff9d]">Irányítópult</span>
+              {u.company && <span className="hidden border border-white/20 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-white/50 sm:inline">{u.company}</span>}
             </div>
-            <h1 className="mt-5 font-black uppercase leading-[0.9] tracking-tighter" style={{ fontFamily: "var(--font-brand)" }}>
-              <span className="block overflow-hidden pt-[0.08em] text-[clamp(2.6rem,6vw,4.8rem)]">
+            <h1 className="mt-6 font-black uppercase leading-[0.86] tracking-tighter" style={{ fontFamily: "var(--font-brand)" }}>
+              <span className="block overflow-hidden pt-[0.08em] text-[clamp(3rem,7.4vw,6.4rem)]">
                 <span className="rr-rise" style={{ animationDelay: "0.1s" }}>Szia,</span>
               </span>
-              <span className="block overflow-hidden pt-[0.08em] text-[clamp(2.6rem,6vw,4.8rem)] text-transparent [-webkit-text-stroke:1.5px_white]">
+              <span className="relative block overflow-hidden pt-[0.08em] text-[clamp(3rem,7.4vw,6.4rem)] text-transparent [-webkit-text-stroke:2px_#00ff9d] [filter:drop-shadow(0_0_18px_rgba(0,255,157,0.35))]">
                 <span className="rr-rise" style={{ animationDelay: "0.22s" }}>{first}!</span>
               </span>
             </h1>
-            <p className="rr-up mt-5 max-w-md text-[15px] leading-relaxed text-white/65" style={{ animationDelay: "0.35s" }}>
-              {a.n ? `${a.n} mentett fuvarod van, összesen ${km(a.km)} tervezett úttal.` : "Tervezd meg az első kamionos útvonalad – útdíjjal, tilalmakkal, pihenőkkel."}
+            <span aria-hidden className="rr-bar mt-4 block h-[6px] w-40 origin-left bg-[#00ff9d]" style={{ animationDelay: "0.6s" }} />
+            <p className="rr-up mt-5 max-w-md text-[15.5px] leading-relaxed text-white/70" style={{ animationDelay: "0.35s" }}>
+              {a.n ? <>Eddig <b className="text-white">{a.n} fuvart</b> mentettél, összesen <b className="text-white">{km(a.km)}</b> tervezett úttal.</> : "Tervezd meg az első kamionos útvonalad – útdíjjal, tilalmakkal, pihenőkkel."}
             </p>
-          </div>
-          <div className="rr-up flex w-full flex-col gap-4 sm:w-auto sm:flex-row" style={{ animationDelay: "0.45s" }}>
-            {trips[0] && (
-              <Link href={`/planner?trip=${trips[0].id}&driver=1`} className="inline-flex items-center justify-center gap-2 border-2 border-white/40 px-6 py-4 text-[12.5px] font-extrabold uppercase tracking-[0.16em] text-white transition hover:border-white hover:bg-white hover:text-black">
-                🚚 Sofőr-nézet · legutóbbi
+            <div className="rr-up mt-8 flex w-full flex-col gap-4 sm:flex-row sm:flex-wrap" style={{ animationDelay: "0.45s" }}>
+              <Link href="/planner" className="group inline-flex items-center justify-center gap-3 bg-[#00ff9d] px-8 py-[18px] text-[13px] font-black uppercase tracking-[0.16em] text-black shadow-[7px_7px_0_0_#fff] transition-all duration-300 hover:translate-x-[7px] hover:translate-y-[7px] hover:shadow-none">
+                <span className="text-xl leading-none transition-transform duration-300 group-hover:rotate-90">＋</span> Új útvonal tervezése
               </Link>
-            )}
-            <Link href="/planner" className="inline-flex items-center justify-center gap-2 bg-[#00ff9d] px-7 py-4 text-[12.5px] font-extrabold uppercase tracking-[0.16em] text-black shadow-[6px_6px_0_0_#fff] transition-all duration-300 hover:translate-x-[6px] hover:translate-y-[6px] hover:shadow-none">
-              <span className="text-lg leading-none">＋</span> Új útvonal tervezése
-            </Link>
+              {trips[0] && (
+                <Link href={`/planner?trip=${trips[0].id}&driver=1`} className="inline-flex items-center justify-center gap-2 border-2 border-white/40 px-6 py-4 text-[12.5px] font-extrabold uppercase tracking-[0.16em] text-white transition hover:border-[#00ff9d] hover:bg-[#00ff9d] hover:text-black">
+                  🚚 Sofőr-nézet · legutóbbi
+                </Link>
+              )}
+              <Link href="/app/board" className="inline-flex items-center justify-center gap-2 border-2 border-white/40 px-6 py-4 text-[12.5px] font-extrabold uppercase tracking-[0.16em] text-white transition hover:border-white hover:bg-white hover:text-black">
+                Heti beosztás →
+              </Link>
+            </div>
           </div>
+          <HeroConsole data={consoleData} />
         </div>
+        {ticker.length > 0 && (
+          <div className="relative z-10 overflow-hidden border-t-2 border-[#00ff9d] bg-[#00ff9d] py-2.5 text-black" aria-label="Hírsáv">
+            <div className="rr-marquee flex w-max gap-0 whitespace-nowrap font-mono text-[11.5px] font-black uppercase tracking-[0.16em]">
+              {[0, 1].map((copy) => (
+                <span key={copy} aria-hidden={copy === 1} className="flex">
+                  {ticker.map((t) => <span key={t} className="flex items-center gap-6 pr-6"><span>{t}</span><span aria-hidden>◆</span></span>)}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* számok */}
-      <section className="grid grid-cols-2 border-2 border-black bg-white lg:grid-cols-4">
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
         {stats.map((s, i) => (
-          <div key={s.k} className={`rr-up group relative overflow-hidden p-5 md:p-6 ${i % 2 === 0 ? "border-r-2 border-black" : ""} ${i < 2 ? "border-b-2 border-black lg:border-b-0" : ""} lg:border-r-2 lg:last:border-r-0`} style={{ animationDelay: `${0.1 + i * 0.08}s` }}>
+          <div key={s.k} className={`rr-up group relative overflow-hidden border-2 border-black p-5 transition-all duration-300 hover:-translate-x-1 hover:-translate-y-1 md:p-6 ${i === 0 ? "bg-[#00ff9d] shadow-[6px_6px_0_0_#000]" : "bg-white shadow-[6px_6px_0_0_#00ff9d] hover:shadow-[9px_9px_0_0_#00ff9d]"}`} style={{ animationDelay: `${0.1 + i * 0.08}s` }}>
             <span aria-hidden className="absolute inset-0 origin-bottom scale-y-0 bg-black transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-y-100" />
+            <span aria-hidden className="pointer-events-none absolute -bottom-7 -right-2 select-none font-black leading-none text-black/[0.06] transition-colors group-hover:text-white/[0.08] text-[7.5rem]" style={{ fontFamily: "var(--font-brand)" }}>{i + 1}</span>
             <div className="relative flex items-center justify-between">
-              <span className="font-mono text-[11px] font-bold text-black/30 transition-colors group-hover:text-[#00ff9d]">0{i + 1}</span>
-              <svg viewBox="0 0 24 24" className="h-5 w-5 text-black transition-colors group-hover:text-[#00ff9d]" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d={icons[i]} /></svg>
+              <span className={`font-mono text-[11px] font-bold transition-colors group-hover:text-[#00ff9d] ${i === 0 ? "text-black/50" : "text-black/30"}`}>0{i + 1}</span>
+              <span className={`flex h-9 w-9 items-center justify-center transition-colors group-hover:bg-[#00ff9d] group-hover:text-black ${i === 0 ? "bg-black text-[#00ff9d]" : "bg-black text-white"}`}>
+                <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={icons[i]} /></svg>
+              </span>
             </div>
-            <div className="relative mt-5 text-[clamp(1.7rem,3vw,2.5rem)] font-black leading-none tracking-tighter tabular-nums text-black transition-colors group-hover:text-white" style={{ fontFamily: "var(--font-brand)" }}>{s.v}</div>
-            <div className="relative mt-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.18em] text-black/50 transition-colors group-hover:text-white/60">{s.k}</div>
+            <div className="relative mt-6 text-[clamp(1.9rem,3.4vw,3rem)] font-black leading-none tracking-tighter tabular-nums text-black transition-colors group-hover:text-white" style={{ fontFamily: "var(--font-brand)" }}>{a.n ? <CountUp value={s.n} suffix={s.unit} ms={900 + i * 200} /> : i === 0 ? "0" : "–"}</div>
+            <div className={`relative mt-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.18em] transition-colors group-hover:text-white/60 ${i === 0 ? "text-black/65" : "text-black/50"}`}>{s.k}</div>
+            <span aria-hidden className={`rr-bar relative mt-4 block h-1 origin-left group-hover:bg-[#00ff9d] ${i === 0 ? "bg-black" : "bg-[#00ff9d]"}`} style={{ animationDelay: `${0.5 + i * 0.12}s` }} />
           </div>
         ))}
       </section>
@@ -119,13 +170,14 @@ export default async function Dashboard() {
           <span className="h-[2px] w-10 bg-black" />
           <span className={kicker}>Eszközök a napi munkához</span>
         </div>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           {TOOLS.map((t, i) => (
             <Link key={t.href} href={t.href} className="rr-up group relative overflow-hidden border-2 border-black bg-white p-4 transition-all duration-300 hover:-translate-x-1 hover:-translate-y-1 hover:shadow-[6px_6px_0_0_#00ff9d]" style={{ animationDelay: `${0.15 + i * 0.05}s` }}>
               <span aria-hidden className="absolute inset-0 origin-bottom scale-y-0 bg-black transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-y-100" />
               <span className="relative flex h-10 w-10 items-center justify-center bg-[#00ff9d] text-black transition group-hover:shadow-[3px_3px_0_0_#fff]">
                 <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d={t.icon} /></svg>
               </span>
+              <span aria-hidden className="absolute right-3 top-3 font-mono text-[10.5px] font-bold text-black/25 transition group-hover:translate-x-0.5 group-hover:text-[#00ff9d]">{String(i + 1).padStart(2, "0")} →</span>
               <span className="relative mt-4 block text-[14px] font-black uppercase tracking-tight text-black transition group-hover:text-white">{t.label}</span>
               <span className="relative mt-1 block text-[12px] leading-snug text-black/50 transition group-hover:text-white/60">{t.desc}</span>
             </Link>

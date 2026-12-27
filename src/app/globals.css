@@ -285,3 +285,10 @@ details > summary::-webkit-details-marker { display: none; }
 .rr-tip { pointer-events: none; }
 .rr-tip .maplibregl-popup-content { padding: 6px 9px; border: 2px solid #000; border-radius: 0; box-shadow: 3px 3px 0 0 #000; }
 .rr-tip .maplibregl-popup-tip { display: none; }
+
+/* irányítópult: végigfutó fénysáv a fejlécen */
+@keyframes rr-scan { 0% { transform: translateY(-110%); } 100% { transform: translateY(900%); } }
+.rr-scan { animation: rr-scan 7s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .rr-scan, .rr-marquee { animation: none; } }
+.rr-bar { animation: rr-bar 0.9s cubic-bezier(0.16, 1, 0.3, 1) both; }
+@media (prefers-reduced-motion: reduce) { .rr-bar { animation: none; } }
