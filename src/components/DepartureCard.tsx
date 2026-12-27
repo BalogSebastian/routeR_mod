@@ -11,7 +11,7 @@ const localIso = () => { const d = new Date(); return new Date(d.getTime() - d.g
 
 /** Mikor érdemes indulni: a következő egy hét minden órájára kiszámolt menetrend */
 export default function DepartureCard({ route, sched, weight, costs, onPick }: {
-  route: RouteResult; sched: Pick<RouteOptions, "departure" | "flexRules" | "waitBans" | "stopMins">; weight: number; costs: CostInputs; onPick: (departure: string) => void;
+  route: RouteResult; sched: Pick<RouteOptions, "departure" | "flexRules" | "waitBans" | "stopMins" | "crew">; weight: number; costs: CostInputs; onPick: (departure: string) => void;
 }) {
   const [from, setFrom] = useState<string | null>(null);
   const [deadline, setDeadline] = useState("");

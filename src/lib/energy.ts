@@ -205,3 +205,6 @@ export function estimateFuel(o: { route: Along; vehicle: Vehicle; cargoT?: numbe
  */
 export const CO2_WTW = 3.4777;
 export const CO2_TTW = 2.6726;
+
+/** AdBlue-fogyás a gázolaj arányában (SCR-katalizátor): EURO VI ~6%, EURO V ~4,5%, EURO IV ~3%, régebbinél nincs */
+export const adblueShare = (v: Vehicle) => ({ euro6: 0.06, euro5: 0.045, euro4: 0.03, older: 0 })[v.euro] ?? 0;

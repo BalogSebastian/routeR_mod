@@ -1,7 +1,7 @@
 import { applyPlan, autoPlan } from "./schedule";
 import type { CostInputs, RouteOptions, RouteResult } from "./types";
 
-type Sched = Pick<RouteOptions, "departure" | "flexRules" | "waitBans" | "stopMins">;
+type Sched = Pick<RouteOptions, "departure" | "flexRules" | "waitBans" | "stopMins" | "crew">;
 
 export interface DepartureOption {
   departure: string;

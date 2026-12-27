@@ -77,6 +77,8 @@ export interface CostInputs {
   vehicleKm: number; // EUR / km (gumi, szerviz, kopás)
   /** EUR / nap: amortizáció / lízing, biztosítás, gépjárműadó */
   vehicleDaily: number;
+  /** AdBlue, EUR / liter (nettó); a fogyás az EURO-osztályból jön (lib/energy.ts) */
+  adbluePrice?: number;
   eurHuf: number; // HUF / EUR
 }
 
@@ -117,6 +119,8 @@ export interface RouteOptions {
   crossingsOff?: string[];
   /** a már ismert kizárt pontok (No-Go zóna) – a húzás közbeni előnézethez */
   exclude?: { lat: number; lon: number }[];
+  /** két sofőr (váltott vezetés, EU 561/2006 8. cikk (5)): 30 órán belül 9 óra pihenő, a szünet menet közben letelik */
+  crew?: 1 | 2;
   /** a rakomány tömege (t) – a gázolajhoz és a CO₂-höz; ha nincs megadva, tele szerelvénnyel számolunk. Az útvonalat és az útdíjat nem érinti. */
   cargoT?: number;
   /** a fuvarért kapott / kínált nettó díj (€) és az üres visszaút aránya (0–1) – a nyereségszámításhoz */
@@ -303,6 +307,9 @@ export interface RouteResult {
   fuelCostEur: number;
   /** átlagos literár, ha a saját kutak áraival számoltunk (€/l) */
   fuelAvgPrice?: number;
+  /** AdBlue (liter, €) – benne van a totalEur-ban */
+  adblueLiters?: number;
+  adblueCostEur?: number;
   driverCostEur: number;
   vehicleCostEur: number;
   totalEur: number;

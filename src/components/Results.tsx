@@ -26,6 +26,8 @@ interface Props {
   onSectionFocus: (i: number) => void;
   /** a költségek alá kerülő kártyák (gázolaj, nyereség, indulás) */
   extra?: ReactNode;
+  /** két sofőrrel tervezett menetrend */
+  crew?: boolean;
 }
 
 function download(name: string, text: string, type: string) {
@@ -51,6 +53,7 @@ function csv(r: RouteResult, c: CostInputs) {
     ["Komp / vasút", r.ferryTotalEur, r.ferryTotalEur * c.eurHuf],
     ["Gázolaj (liter)", r.fuelLiters.toFixed(0), ""],
     ["Üzemanyag", r.fuelCostEur, r.fuelCostEur * c.eurHuf],
+    ["AdBlue", r.adblueCostEur ?? 0, (r.adblueCostEur ?? 0) * c.eurHuf],
     ["Sofőr", r.driverCostEur, r.driverCostEur * c.eurHuf],
     ["Jármű (km-költség)", r.vehicleCostEur, r.vehicleCostEur * c.eurHuf],
     ["ÖSSZESEN", r.totalEur, r.totalEur * c.eurHuf],
@@ -78,7 +81,7 @@ const ALERT_TONE: Record<string, string> = {
   info: "border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300",
 };
 
-function Results({ routes, selected, onSelect, costs, onAddStop, onRemoveStop, onResetStops, edited, onSnapParking, parkStatus, waypoints, departure, activeSection, onSectionHover, onSectionFocus, extra }: Props) {
+function Results({ routes, selected, onSelect, costs, onAddStop, onRemoveStop, onResetStops, edited, onSnapParking, parkStatus, waypoints, departure, activeSection, onSectionHover, onSectionFocus, extra, crew }: Props) {
   const [showSteps, setShowSteps] = useState(false);
   const r = routes[selected];
   if (!r) return null;
@@ -89,7 +92,8 @@ function Results({ routes, selected, onSelect, costs, onAddStop, onRemoveStop, o
     { label: "Útdíj", v: r.tollTotalEur, color: "bg-amber-500" },
     ...(r.ferryTotalEur > 0 ? [{ label: "Komp / vasút", v: r.ferryTotalEur, color: "bg-teal-500" }] : []),
     { label: "Üzemanyag", v: r.fuelCostEur, color: "bg-sky-500" },
-    { label: "Sofőr", v: r.driverCostEur, color: "bg-violet-500" },
+    ...((r.adblueCostEur ?? 0) > 0 ? [{ label: "AdBlue", v: r.adblueCostEur!, color: "bg-cyan-300" }] : []),
+    { label: crew ? "Két sofőr" : "Sofőr", v: r.driverCostEur, color: "bg-violet-500" },
     { label: "Jármű", v: r.vehicleCostEur, color: "bg-emerald-500" },
   ];
 
@@ -278,7 +282,7 @@ function Results({ routes, selected, onSelect, costs, onAddStop, onRemoveStop, o
 
       <section>
         <h3 className="h3">Szünetek és pihenők</h3>
-        <p className="mb-2 text-xs text-slate-500">Az automatikus terv a legkorábbi jogszerű érkezést adja (4,5 óránként 45 perc, napi 9 – hetente 2× 10 – óra vezetés, 11 – hetente 3× 9 – órás pihenő, a tilalmak kivárásával). Húzd a ☕ / 🌙 jelölőket a térképen: az útvonal mentén csúsztatva csak a menetrend számolódik újra; ha egy másik városba engeded el, ott köztes pont lesz, és az útvonal is újraszámolódik rajta át.</p>
+        <p className="mb-2 text-xs text-slate-500">{crew && <b>Két sofőrrel: a szünet menet közben letelik, pihenőtől pihenőig 18 (hetente 2× 20) óra vezetés, és 30 órán belül 9 óra pihenő álló járműben. </b>}Az automatikus terv a legkorábbi jogszerű érkezést adja (4,5 óránként 45 perc, napi 9 – hetente 2× 10 – óra vezetés, 11 – hetente 3× 9 – órás pihenő, a tilalmak kivárásával). Húzd a ☕ / 🌙 jelölőket a térképen: az útvonal mentén csúsztatva csak a menetrend számolódik újra; ha egy másik városba engeded el, ott köztes pont lesz, és az útvonal is újraszámolódik rajta át.</p>
         <ul className="space-y-1 text-sm">
           {r.stops.map((st) => (
             <li key={st.id} className={`rounded-lg px-3 py-1.5 ${st.warn ? "bg-red-50 dark:bg-red-950/40" : st.kind === "wait" ? "bg-amber-50 dark:bg-amber-950/30" : st.kind === "ferry" ? "bg-teal-50 dark:bg-teal-950/30" : st.kind === "dwell" ? "bg-sky-50 dark:bg-sky-950/30" : "bg-slate-50 dark:bg-slate-800/60"}`}>

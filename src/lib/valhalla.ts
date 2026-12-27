@@ -288,6 +288,39 @@ async function gateDistances(w: Waypoint, z: CityZone, v: Vehicle, o: RouteOptio
 }
 
 /**
+ * Menetidő (perc) és távolság (km) minden pontpár között. Forrás, sorrendben:
+ *  - "truck": a routing-szerver kamionos mátrixa (a nyilvános szerver csak ~150 km-ig adja);
+ *  - "car": közúti hálózaton mért távolság személyautós profillal, a menetidő kamionos tempóra (× 1,3) átszámolva;
+ *  - "crow": légvonal × 1,3, 65 km/h.
+ */
+export async function travelMatrix(pts: { lat: number; lon: number }[], v: Vehicle, o: RouteOptions): Promise<{ min: number[][]; km: number[][]; source: "truck" | "car" | "crow" }> {
+  const n = pts.length;
+  const far = pts.some((a) => pts.some((b) => crowKm(a, b) > 110));
+  if (!far) {
+    try {
+      const locs = pts.map((p) => ({ lat: p.lat, lon: p.lon, radius: 300 }));
+      const r = await post<{ sources_to_targets?: { distance?: number | null; time?: number | null }[][] }>(
+        "/sources_to_targets", { sources: locs, targets: locs, costing: "truck", costing_options: truckCosting(v, o), units: "kilometers" }, 25000,
+      );
+      const m = r.sources_to_targets;
+      if (m && m.length === n && m.every((row, i) => row.length === n && row.every((c, j) => i === j || (typeof c?.time === "number" && typeof c?.distance === "number" && c.time > 0)))) {
+        return { min: m.map((row, i) => row.map((c, j) => (i === j ? 0 : (c.time as number) / 60))), km: m.map((row, i) => row.map((c, j) => (i === j ? 0 : (c.distance as number)))), source: "truck" };
+      }
+    } catch { /* a következő forrás jön */ }
+  }
+  try {
+    const res = await fetch(`${OSRM}/table/v1/driving/${pts.map((p) => `${p.lon.toFixed(5)},${p.lat.toFixed(5)}`).join(";")}?annotations=duration,distance`, { signal: AbortSignal.timeout(8000) });
+    const j = res.ok ? ((await res.json()) as { code?: string; durations?: (number | null)[][]; distances?: (number | null)[][] }) : null;
+    const good = (m?: (number | null)[][]) => !!m && m.length === n && m.every((row, i) => row.length === n && row.every((x, k) => i === k || (typeof x === "number" && x > 0)));
+    if (j?.code === "Ok" && good(j.durations) && good(j.distances)) {
+      return { min: j.durations!.map((row) => row.map((x) => ((x as number) / 60) * 1.3)), km: j.distances!.map((row) => row.map((x) => (x as number) / 1000)), source: "car" };
+    }
+  } catch { /* marad a légvonal */ }
+  const km = pts.map((a) => pts.map((b) => crowKm(a, b) * 1.3));
+  return { km, min: km.map((r) => r.map((x) => (x / 65) * 60)), source: "crow" };
+}
+
+/**
  * Ha egy megálló városi teherforgalmi övezetben van, a szomszédos (övezeten kívüli) pont felé a
  * legrövidebb városi szakaszt adó kivezetésen megy ki / be: rejtett áthaladási pont kerül az útvonalba.
  * A választás: városi km × 3 + a kaputól a következő pontig mért légvonal × 0,15 (irány szerinti döntés).

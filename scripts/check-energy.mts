@@ -71,4 +71,42 @@ ok("egy órával később már nem", !!a.latest && list.filter((x) => x.departur
 ok("a legkorábbi érkezés tényleg a legkorábbi", list.every((x) => x.danger || x.arrival >= adviseDeparture(list).earliest!.arrival), adviseDeparture(list).earliest?.departure);
 { const e = adviseDeparture(list).earliest!; ok("azonos érkezésnél a rövidebb utat ajánlja", !list.some((x) => !x.danger && x.arrival === e.arrival && x.totalH < e.totalH - 0.3)); }
 ok("lehetetlen határidőnél nincs javaslat", adviseDeparture(list, "2027-01-11T08:00").latest === null);
+
+// --- két sofőr ---
+{
+  const { applyPlan, autoPlan } = await import("../src/lib/schedule");
+  const long = (km: number) => ({ ...mk(), distanceKm: km, roadKm: km, drivingMin: (km / 78) * 60, profile: [[0, 0], [1, km / 78]], countries: [{ country: "PL", startKm: 0, km, tollKm: 0, toll: 0, enter: "", leave: "" }] }) as unknown as RouteResult;
+  const go = (km: number, crew?: 1 | 2, flexRules = true) => { const s = { departure: "2027-01-12T06:00", flexRules, waitBans: false, stopMins: [0, 0], crew }; const r = long(km); return applyPlan(r, autoPlan(r, s, 40), s, 40, DEFAULT_COSTS); };
+  const one = go(2000), two = go(2000, 2);
+  ok("két sofőrrel hamarabb odaér", two.schedule.totalH < one.schedule.totalH - 10, `${one.schedule.totalH.toFixed(1)} → ${two.schedule.totalH.toFixed(1)} ó`);
+  ok("két sofőrrel nincs 45 perces szünet", two.schedule.breaks45 === 0 && one.schedule.breaks45 > 0);
+  ok("2000 km (25,6 ó): egy 9 órás pihenő", two.schedule.dailyRests === 1 && two.stops.filter((x) => x.kind === "rest").every((x) => x.durH === 9), `${two.schedule.dailyRests}`);
+  ok("pihenőtől pihenőig legfeljebb 20 óra vezetés", two.stops.filter((x) => x.kind === "rest")[0].atH <= 20.01, two.stops.filter((x) => x.kind === "rest")[0].atH.toFixed(1));
+  ok("rugalmasság nélkül 18 óra", go(2000, 2, false).stops.filter((x) => x.kind === "rest")[0].atH <= 18.01);
+  ok("1400 km (17,9 ó) pihenő nélkül megvan", go(1400, 2).schedule.dailyRests === 0 && Math.abs(go(1400, 2).schedule.totalH - 1400 / 78) < 0.01);
+  ok("a két sofőr bére duplán számít", Math.abs(go(1400, 2).driverCostEur - 2 * ((1400 / 78) * DEFAULT_COSTS.driverHourly + DEFAULT_COSTS.driverDaily)) < 0.5, go(1400, 2).driverCostEur.toFixed(0));
+  ok("nincs szabálysértés a tervben", two.warnings.every((w) => w.severity !== "danger") && go(5000, 2).warnings.every((w) => w.severity !== "danger"));
+  ok("egy sofőrnél semmi nem változott", one.schedule.breaks45 === 3 && one.stops.filter((x) => x.kind === "rest").every((x) => x.durH === 11 || x.durH === 9) && go(2000, 1).schedule.totalH === one.schedule.totalH);
+}
+
+// --- megállók sorrendje ---
+{
+  const { bestOrder } = await import("../src/lib/order");
+  const P = [[0, 0], [9, 0], [1, 0], [8, 0], [2, 0], [10, 0]];
+  const d = P.map((a) => P.map((b) => Math.hypot(a[0] - b[0], a[1] - b[1])));
+  const r = bestOrder(d);
+  ok("egyenes mentén sorba rakja", r.order.join() === "0,2,4,3,1,5" && Math.abs(r.cost - 10) < 1e-9 && r.before > 30, `${r.order} · ${r.before} → ${r.cost}`);
+  ok("jó sorrendhez nem nyúl", bestOrder([0, 2, 4, 3, 1, 5].map((i) => [0, 2, 4, 3, 1, 5].map((j) => d[i][j]))).order.join() === "0,1,2,3,4,5");
+  ok("egy megállónál nincs mit rendezni", bestOrder([[0, 1, 2], [1, 0, 1], [2, 1, 0]]).order.join() === "0,1,2");
+  // irányfüggő költség + véletlen mátrix: a teljes kipróbálással egyezik
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const n = 8, m = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 0 : 10 + rnd() * 90)));
+  let brute = Infinity; const perm = (a: number[], k: number) => { if (k === a.length) { const o = [0, ...a, n - 1]; brute = Math.min(brute, o.slice(1).reduce((s, x, i) => s + m[o[i]][x], 0)); return; } for (let i = k; i < a.length; i++) { [a[k], a[i]] = [a[i], a[k]]; perm(a, k + 1); [a[k], a[i]] = [a[i], a[k]]; } };
+  perm([1, 2, 3, 4, 5, 6], 0);
+  const b = bestOrder(m);
+  ok("a pontos legjobbat adja (6 megálló, 720 sorrend)", Math.abs(b.cost - brute) < 1e-9 && new Set(b.order).size === n && b.order[0] === 0 && b.order[n - 1] === n - 1, `${brute.toFixed(1)}`);
+  const big = Array.from({ length: 14 }, (_, i) => Array.from({ length: 14 }, (_, j) => (i === j ? 0 : 10 + rnd() * 90)));
+  const t0 = Date.now(); const bb = bestOrder(big);
+  ok("12 megálló is gyors", Date.now() - t0 < 1500 && new Set(bb.order).size === 14 && bb.cost <= bb.before, `${Date.now() - t0} ms`);
+}
 console.log(bad ? `\n${bad} HIBA` : "\nminden rendben"); process.exit(bad ? 1 : 0);

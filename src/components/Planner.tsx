@@ -11,7 +11,7 @@ import WaypointInput from "./WaypointInput";
 import { Card, Ico, Num, Toggle } from "./ui";
 import Roadside from "./Roadside";
 import { thin, type ElevationProfile } from "@/lib/elevation";
-import { defaultTare, estimateFuel, levelStructures, maxCargo, tareOf } from "@/lib/energy";
+import { adblueShare, defaultTare, estimateFuel, levelStructures, maxCargo, tareOf } from "@/lib/energy";
 import { etaAt, localToUtc } from "@/lib/eta";
 import type { WxPoint, WxStop } from "@/lib/weather";
 import { filterFuel, loadPoiSettings, savePoiSettings, type FuelPoi, type PoiData, type PoiSettings } from "@/lib/pois";
@@ -444,8 +444,8 @@ export default function Planner({ initialSaved, initialTrip, initialFuel }: { in
   // megállási idők a megállók sorrendjében – módosításkor csak a menetrend számolódik újra, az útvonal nem
   const stopMinsKey = waypoints.filter((w) => w && !w.via && !w.ferry).map((w) => w?.stopMin || 0).join(",");
   const sched = useMemo(
-    () => ({ departure: options.departure, flexRules: options.flexRules, waitBans: options.waitBans, stopMins: stopMinsKey.split(",").map(Number) }),
-    [options.departure, options.flexRules, options.waitBans, stopMinsKey],
+    () => ({ departure: options.departure, flexRules: options.flexRules, waitBans: options.waitBans, crew: options.crew, stopMins: stopMinsKey.split(",").map(Number) }),
+    [options.departure, options.flexRules, options.waitBans, options.crew, stopMinsKey],
   );
   // gépelés közben a költség-újraszámolás nem akasztja meg a beviteli mezőket
   const dWeight = useDeferredValue(vehicle.weight);
@@ -561,8 +561,10 @@ export default function Planner({ initialSaved, initialTrip, initialFuel }: { in
     const pl = useFuelCost ? fuelPlans[i] : null;
     const fuelLiters = fuels[i].liters;
     const fuelCostEur = pl ? pl.costEur : fuelLiters * dCosts.fuelPrice;
-    return { ...r, fuelLiters, fuelCostEur, ...(pl ? { fuelAvgPrice: pl.avgPrice } : {}), totalEur: r.totalEur - r.fuelCostEur + fuelCostEur };
-  }), [timed, fuelPlans, useFuelCost, fuels, dCosts.fuelPrice]);
+    const adblueLiters = fuelLiters * adblueShare(dVehicle);
+    const adblueCostEur = adblueLiters * (dCosts.adbluePrice ?? 0);
+    return { ...r, fuelLiters, fuelCostEur, adblueLiters, adblueCostEur, ...(pl ? { fuelAvgPrice: pl.avgPrice } : {}), totalEur: r.totalEur - r.fuelCostEur + fuelCostEur + adblueCostEur };
+  }), [timed, fuelPlans, useFuelCost, fuels, dCosts.fuelPrice, dCosts.adbluePrice, dVehicle]);
 
   /** kutak beszúrása megállóként, az út menti sorrendjükben */
   const withStations = (wps: (Waypoint | null)[], list: PlanStation[], auto: boolean): Waypoint[] | null => {
@@ -818,6 +820,33 @@ export default function Planner({ initialSaved, initialTrip, initialFuel }: { in
     void calc(next, undefined, true);
   };
 
+  // --- a megállók legjobb sorrendje (az indulás és az érkezés marad) ---
+  const [orderState, setOrderState] = useState<{ busy: boolean; text: string }>({ busy: false, text: "" });
+  const realStops = waypoints.filter((w, i) => w && i > 0 && i < waypoints.length - 1 && !w.via && !w.ferry && !w.fuelAuto).length;
+  const canOrder = realStops >= 2 && waypoints.every(Boolean) && !waypoints.some((w) => w?.ferry);
+  const optimizeOrder = async () => {
+    const all = waypoints as Waypoint[];
+    const pts = [all[0], ...all.slice(1, -1).filter((w) => !w.via && !w.fuelAuto), all[all.length - 1]];
+    setOrderState({ busy: true, text: "" });
+    try {
+      const res = await fetch("/api/order", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ points: pts.map((w) => ({ lat: w.lat, lon: w.lon })), vehicle, options: { ...options, exclude } }) });
+      const j = (await res.json()) as { order?: number[]; saveMin?: number; saveKm?: number; source?: "truck" | "car" | "crow"; error?: string };
+      if (!res.ok || !j.order) throw new Error(j.error ?? "A sorrend most nem számolható ki.");
+      if (j.order.every((x, i) => x === i)) { setOrderState({ busy: false, text: j.source === "crow" ? "Légvonalból becsülve ez a legjobb sorrend. A közúti adat most nem volt elérhető." : "Ez már a legjobb sorrend." }); return; }
+      const next = j.order.map((i) => pts[i]);
+      const h = Math.floor((j.saveMin ?? 0) / 60), mnt = (j.saveMin ?? 0) % 60;
+      const gain = `kb. ${h ? `${h} ó ` : ""}${mnt} perccel${(j.saveKm ?? 0) > 0 ? ` és ${j.saveKm} km-rel` : ""} rövidebb`;
+      setOrderState({ busy: false, text: j.source === "truck" ? `Átrendeztük: ${gain}.` : j.source === "car"
+        ? `Átrendeztük: becslés szerint ${gain}. A pontos kamionos számot az új számítás mutatja.`
+        : "Átrendeztük légvonal alapján, mert a közúti adat most nem volt elérhető. Nézd meg, hogy az új számítás tényleg rövidebb-e." });
+      setPlans({});
+      setWaypoints(next);
+      void calc(next);
+    } catch (e) {
+      setOrderState({ busy: false, text: (e as Error).message });
+    }
+  };
+
   const presetId = useMemo(
     () => fleet.find((p) => JSON.stringify(p.v) === JSON.stringify(vehicle))?.id
       ?? VEHICLE_PRESETS.find((p) => JSON.stringify(p.v) === JSON.stringify(vehicle))?.id ?? "custom",
@@ -1070,7 +1099,7 @@ export default function Planner({ initialSaved, initialTrip, initialFuel }: { in
       name,
       waypoints: routeWps.map((w) => ({ lat: w.lat, lon: w.lon, label: w.label, ...(w.via ? { via: true } : {}), ...(w.ferry ? { ferry: w.ferry } : {}), ...(w.cargo ? { cargo: w.cargo } : {}), ...(w.fuel ? { fuel: w.fuel } : {}), ...(w.fuelAuto ? { fuelAuto: true } : {}), ...(waypoints.find((x) => x && x.lat === w.lat && x.lon === w.lon)?.stopMin ? { stopMin: waypoints.find((x) => x && x.lat === w.lat && x.lon === w.lon)!.stopMin } : {}) })),
       vehicle,
-      options: { avoidTolls: options.avoidTolls, avoidHighways: options.avoidHighways, flexRules: options.flexRules, waitBans: options.waitBans, departure: options.departure, cargoT: options.cargoT, offerEur: options.offerEur, emptyBack: options.emptyBack },
+      options: { avoidTolls: options.avoidTolls, avoidHighways: options.avoidHighways, flexRules: options.flexRules, waitBans: options.waitBans, departure: options.departure, crew: options.crew, cargoT: options.cargoT, offerEur: options.offerEur, emptyBack: options.emptyBack },
       summary: {
         distanceKm: best.distanceKm, roadKm: best.roadKm, tollEur: best.tollTotalEur, totalEur: best.totalEur, drivingMin: best.drivingMin,
         fuelEur: best.fuelCostEur, driverEur: best.driverCostEur, vehicleEur: best.vehicleCostEur, ferryEur: best.ferryTotalEur,
@@ -1169,6 +1198,14 @@ export default function Planner({ initialSaved, initialTrip, initialFuel }: { in
                 <Ico name="swap" className="h-4 w-4 rotate-0" /> Megfordít
               </button>
             </div>
+            {canOrder && (
+              <div className="mt-2">
+                <button type="button" className="btn w-full" onClick={optimizeOrder} disabled={orderState.busy || loading}>
+                  <Ico name="route" /> {orderState.busy ? "Sorrend keresése…" : `Legjobb sorrend a ${realStops} megállóhoz`}
+                </button>
+                <p className="mt-1.5 text-[11.5px] leading-snug text-black/60" aria-live="polite">{orderState.text || "Az indulás és az érkezés marad, a köztes megállókat rakjuk a leggyorsabb sorrendbe. Azt nem tudja, melyik lerakás melyik felrakáshoz tartozik."}</p>
+              </div>
+            )}
             {toSweden && <SwedenPicker value={swedenNow} onChange={pickSweden} preset={swedenPreset} onPreset={setSwedenPreset} overrides={options.ferryOverrides} vehicle={vehicle} />}
             {recent.length > 0 && (
               <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
@@ -1413,6 +1450,7 @@ export default function Planner({ initialSaved, initialTrip, initialFuel }: { in
               <Toggle checked={poiSet.weather} onChange={(v) => onPoiSettings({ ...poiSet, weather: v })} label="Időjárás az úton" icon="clock" />
               <Toggle checked={options.waitBans !== false} onChange={(v) => setOptions({ ...options, waitBans: v })} label="Tilalmak kivárása az ETA-ban" icon="clock" />
               <Toggle checked={options.flexRules !== false} onChange={(v) => setOptions({ ...options, flexRules: v })} label="10 órás nap / 9 órás pihenő" icon="clock" />
+              <Toggle checked={options.crew === 2} onChange={(v) => { setPlans({}); setOptions({ ...options, crew: v ? 2 : undefined }); }} label="Két sofőr (váltott vezetés)" icon="truck" />
             </div>
           </Card>
 
@@ -1429,6 +1467,7 @@ export default function Planner({ initialSaved, initialTrip, initialFuel }: { in
               <Num label="Napidíj, szállás" unit="€/nap" value={costs.driverDaily} step={1} onChange={(e) => setCosts({ ...costs, driverDaily: parseFloat(e.target.value) || 0 })} />
               <Num label="Gumi, szerviz, kopás" unit="€/km" value={costs.vehicleKm} step={0.01} onChange={(e) => setCosts({ ...costs, vehicleKm: parseFloat(e.target.value) || 0 })} />
               <Num label="Amortizáció, biztosítás" unit="€/nap" value={costs.vehicleDaily} step={5} onChange={(e) => setCosts({ ...costs, vehicleDaily: parseFloat(e.target.value) || 0 })} />
+              <Num label="AdBlue" unit="€/l" value={costs.adbluePrice ?? 0} step={0.01} onChange={(e) => setCosts({ ...costs, adbluePrice: parseFloat(e.target.value) || 0 })} />
             </div>
             {useFuelCost && best?.fuelAvgPrice !== undefined && (
               <p className="mt-2 border-l-4 border-[#00c97b] bg-[#f4fff9] p-2 text-[11.5px] leading-snug text-black/70">Ennél a fuvarnál a saját kutak áraival számolunk (átlag {best.fuelAvgPrice.toFixed(2).replace(".", ",")} €/l). A fenti gázolajár az első tankolásig és az idegen kutaknál érvényes.</p>
@@ -1445,7 +1484,7 @@ export default function Planner({ initialSaved, initialTrip, initialFuel }: { in
                 <Ico name="link" /> {copied ? "Link a vágólapon ✓" : "Megosztható link másolása"}
               </button>
 <span id="rr-results" className="block scroll-mt-16" />
-                            <Results routes={routes} selected={selected} onSelect={setSelected} costs={costs} onAddStop={sOnAddStop} onRemoveStop={sOnRemoveStop} onResetStops={sOnResetStops} edited={!!plans[selected]} onSnapParking={sOnSnapParking} parkStatus={parkStatus} waypoints={routeWps} departure={options.departure} activeSection={hlSection} onSectionHover={setHlSection} onSectionFocus={sOnSectionFocus} extra={extraCards} />
+                            <Results routes={routes} selected={selected} onSelect={setSelected} costs={costs} onAddStop={sOnAddStop} onRemoveStop={sOnRemoveStop} onResetStops={sOnResetStops} edited={!!plans[selected]} onSnapParking={sOnSnapParking} parkStatus={parkStatus} waypoints={routeWps} departure={options.departure} activeSection={hlSection} onSectionHover={setHlSection} onSectionFocus={sOnSectionFocus} extra={extraCards} crew={options.crew === 2} />
               <span id="rr-fuel" className="block scroll-mt-16" />
               {best && (
                 <FuelPlanCard prefs={fuelPrefs} onPrefs={onFuelPrefs} plan={fuelPlan} roadKm={best.roadKm} level={poiSet.level} onLevel={onFuelLevel} basePrice={costs.fuelPrice}

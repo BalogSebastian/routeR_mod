@@ -38,4 +38,5 @@ export const DEFAULT_COSTS: CostInputs = {
   vehicleKm: 0.14,
   vehicleDaily: 120,
   eurHuf: 390,
+  adbluePrice: 0.45,
 };
