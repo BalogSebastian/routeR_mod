@@ -4,7 +4,9 @@ import { memo, useState, type ReactNode } from "react";
 import { COUNTRY_NAMES } from "@/lib/country-names";
 import { dt, dur, eur, eur2, flag, huf, km } from "@/lib/format";
 import type { CostInputs, RouteResult, Waypoint } from "@/lib/types";
+import { tripIcs } from "@/lib/share";
 import DriverSend from "./DriverSend";
+import EtaNotice from "./EtaNotice";
 import RouteTimeline from "./RouteTimeline";
 
 interface Props {
@@ -342,9 +344,12 @@ function Results({ routes, selected, onSelect, costs, onAddStop, onRemoveStop, o
 
       <DriverSend route={r} waypoints={waypoints} departure={departure} />
 
+      <EtaNotice route={r} waypoints={waypoints} departure={departure} />
+
       <section className="flex flex-wrap gap-2">
         <button className="btn" onClick={() => download("kamion-utvonal.gpx", gpx(r), "application/gpx+xml")}>GPX letöltés</button>
         <button className="btn" onClick={() => download("fuvarkoltseg.csv", "﻿" + csv(r, costs), "text/csv;charset=utf-8")}>CSV költségtábla</button>
+        <button className="btn" title="A fuvar és a pihenők naptárbejegyzésként (Google, Outlook, Apple naptár)" onClick={() => download("fuvar.ics", tripIcs(r, departure, waypoints), "text/calendar;charset=utf-8")}>Naptárba (.ics)</button>
         <button className="btn" onClick={() => window.print()}>Nyomtatás</button>
         <button className="btn" onClick={() => setShowSteps((s) => !s)}>{showSteps ? "Útvonalleírás elrejtése" : "Útvonalleírás"}</button>
       </section>

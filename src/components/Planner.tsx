@@ -21,6 +21,7 @@ import { FERRIES, ferryById, ferryWaypoint, SWEDEN_LINES, swedenCrossing, sweden
 import { favOf, favsAlong, hasFuelPrefs, mutateFuelPrefs, planFuel, stationId, withFav, type FuelPlan, type FuelPrefs, type PlanStation } from "@/lib/fuelprefs";
 import FuelPlanCard from "./FuelPlanCard";
 import DepartureCard from "./DepartureCard";
+import WhatIfCard from "./WhatIfCard";
 import FuelBreakdown from "./FuelBreakdown";
 import ProfitCard from "./ProfitCard";
 import SwedenPicker from "./SwedenPicker";
@@ -1026,10 +1027,11 @@ export default function Planner({ initialSaved, initialTrip, initialFuel }: { in
         <ProfitCard route={best} emptyLiters={back.liters} eurHuf={dCosts.eurHuf} offer={options.offerEur} back={options.emptyBack ?? 0}
           onOffer={(offerEur) => setOptions((o) => ({ ...o, offerEur }))} onBack={(emptyBack) => setOptions((o) => ({ ...o, emptyBack }))} />
         <DepartureCard route={best} sched={sched} weight={dWeight} costs={dCosts} onPick={pickDeparture} />
+        <WhatIfCard route={best} costs={dCosts} offer={options.offerEur} crew={options.crew} />
         <FuelBreakdown fuel={fuel} route={best} consumption={dVehicle.consumption} cargo={cargo} cargoGiven={dCargo !== undefined} hillsLoading={!elevSel || elevSel === "loading"} />
       </>
     );
-  }, [best, fuels, selected, rawRoutes, dVehicle, dCargo, elevData, elevSel, dCosts, dWeight, sched, options.offerEur, options.emptyBack, pickDeparture]);
+  }, [best, fuels, selected, rawRoutes, dVehicle, dCargo, elevData, elevSel, dCosts, dWeight, sched, options.offerEur, options.emptyBack, options.crew, pickDeparture]);
 
   // sofőr-nézet: gombbal megnyitható, és az irányítópultról (?driver=1) automatikusan megnyílik
   const driverUrl = useDriverPageUrl(best, routeWps, options.departure);
