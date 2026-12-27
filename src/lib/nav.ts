@@ -16,12 +16,14 @@ export const NAV_ICONS = {
   loading: "M3 7l9-4 9 4-9 4-9-4zM3 7v10l9 4 9-4V7M12 11v10",
   bans: "M8 2h8l6 6v8l-6 6H8l-6-6V8l6-6zM7.5 12h9",
   more: "M4 6h16M4 12h16M4 18h16",
+  board: "M3 5h18v15H3zM3 9.5h18M8 3v4M16 3v4M6.5 13h6M10.5 16.5h7",
 };
 
 export type NavItem = { href: string; label: string; icon: string; badge?: "pending" | "opens" };
 
 /** a mindennapi munka eszközei */
 export const TOOLS: (NavItem & { desc: string })[] = [
+  { href: "/app/board", label: "Beosztás", icon: NAV_ICONS.board, desc: "Heti tábla járművenként, ütközések" },
   { href: "/app/quote", label: "Árajánlat", icon: NAV_ICONS.quote, desc: "Mentett fuvarból PDF-ajánlat árréssel, ÁFA-val" },
   { href: "/app/places", label: "Helyeim", icon: NAV_ICONS.places, desc: "Ügyfelek, rakodóhelyek nyitvatartással" },
   { href: "/app/fuel", label: "Tankolás", icon: NAV_ICONS.fuel, desc: "Hol szoktál tankolni: a terv ezekkel számol" },
