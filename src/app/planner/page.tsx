@@ -3,6 +3,7 @@ import { preconnect } from "react-dom";
 import PlannerLoader from "@/components/PlannerLoader";
 import type { InitialTrip, Saved } from "@/components/Planner";
 import { getUser } from "@/lib/server/auth";
+import { normalizePrefs } from "@/lib/fuelprefs";
 import { getDb, isOid } from "@/lib/server/models";
 
 export const metadata = { title: "Útvonaltervező" };
@@ -22,5 +23,5 @@ export default async function PlannerPage({ searchParams }: { searchParams: Prom
   const initialTrip: InitialTrip | null = t
     ? JSON.parse(JSON.stringify({ id: String(t._id), name: t.name, waypoints: t.waypoints, vehicle: t.vehicle, options: t.options }))
     : null;
-  return <PlannerLoader initialSaved={JSON.parse(JSON.stringify(settings?.data ?? {})) as Saved} initialTrip={initialTrip} />;
+  return <PlannerLoader initialSaved={JSON.parse(JSON.stringify(settings?.data ?? {})) as Saved} initialTrip={initialTrip} initialFuel={normalizePrefs(JSON.parse(JSON.stringify(settings?.fuel ?? {})))} />;
 }

@@ -367,6 +367,69 @@ async function truckRoute(locations: VLocation[], v: Vehicle, o: RouteOptions, a
   return [r.trip, ...(r.alternates ?? []).map((a) => a.trip)];
 }
 
+/** a szerver kérésenként legfeljebb 1500 km-t fogad (a pontok közti légvonalak összege) */
+const MAX_CROW_KM = Number(process.env.VALHALLA_MAX_CROW_KM) || 1450;
+
+/**
+ * Kamion-útvonal irányító pontokon át. Ha a pontok száma vagy a köztük lévő légvonalak összege túllépné a szerver korlátját, az utat
+ * egy középső irányító pontnál két kérésre bontjuk, és összefűzzük (a kérés különben hibával térne vissza, és
+ * az irányítás nélküli, kerülős út maradna meg).
+ */
+async function truckRouteVia(locations: VLocation[], v: Vehicle, o: RouteOptions, avoid?: Avoid, light = false): Promise<VTrip> {
+  const cum = [0];
+  for (let i = 1; i < locations.length; i++) cum.push(cum[i - 1] + crowKm(locations[i - 1], locations[i]));
+  const total = cum[cum.length - 1];
+  if (total <= MAX_CROW_KM && locations.length <= MAX_LOCATIONS) return (await truckRoute(locations, v, o, 0, avoid, light))[0];
+  let cut = -1;
+  locations.forEach((l, i) => {
+    if (l.type !== "through" || l.heading === undefined) return;
+    if (cut < 0 || Math.abs(cum[i] - total / 2) < Math.abs(cum[cut] - total / 2)) cut = i;
+  });
+  if (cut < 0) return (await truckRoute(locations, v, o, 0, avoid, light))[0];
+  const mid: VLocation = { ...locations[cut], type: "break" };
+  const [a, b] = await Promise.all([
+    truckRouteVia([...locations.slice(0, cut), mid], v, o, avoid, light),
+    truckRouteVia([mid, ...locations.slice(cut + 1)], v, o, avoid, light),
+  ]);
+  return {
+    legs: [...a.legs.map((l, i) => (i === a.legs.length - 1 ? { ...l, join: true } : l)), ...b.legs],
+    summary: {
+      length: a.summary.length + b.summary.length, time: a.summary.time + b.summary.time,
+      has_toll: a.summary.has_toll || b.summary.has_toll, has_highway: a.summary.has_highway || b.summary.has_highway, has_ferry: a.summary.has_ferry || b.summary.has_ferry,
+    },
+  };
+}
+
+/**
+ * Fölösleges le- és visszahajtások: az út elhagyja az autópályát, majd pár km-en belül ugyanarra tér vissza.
+ * Ezt jellemzően egy közeli irányító pont okozza: elágazásnál a párhuzamos pályatestek közül a rosszra illeszkedett
+ * (pl. A10 / A24, Dreieck Havelland), és a kamion a megelőző csomópontban le- és visszahajtva jut át rá.
+ */
+function spurs(t: VTrip): LngLat[][] {
+  const out: LngLat[][] = [];
+  for (const leg of t.legs) {
+    const ms = leg.maneuvers ?? [];
+    let coords: LngLat[] | null = null;
+    for (let i = 0; i < ms.length; i++) {
+      // az E-út száma nem azonosít pályát (több autópályán át folytatódik)
+      const names = ms[i].highway ? (ms[i].street_names ?? []).filter((n) => !/^E ?\d/.test(n)) : [];
+      if (!names.length) continue;
+      let km = 0;
+      let off = false;
+      for (let k = i + 1; k < ms.length && km < 6; k++) {
+        if (ms[k].highway && ms[k].street_names?.some((n) => names.includes(n))) {
+          if (off) out.push((coords ??= decodePolyline(leg.shape)).slice(ms[i + 1].begin_shape_index, ms[k].begin_shape_index + 1));
+          break;
+        }
+        // név szerinti, nem autópályás út a kettő között (a puszta fel- / lehajtó, csomóponti ág nem letérés)
+        if (!ms[k].highway && ms[k].street_names?.length) off = true;
+        km += ms[k].length;
+      }
+    }
+  }
+  return out;
+}
+
 function bearing(a: [number, number], b: [number, number]): number {
   const toR = Math.PI / 180;
   const y = Math.sin((b[0] - a[0]) * toR) * Math.cos(b[1] * toR);
@@ -537,7 +600,7 @@ async function guidedCandidate(waypoints: Waypoint[], v: Vehicle, o: RouteOption
    * elején vagy végén van – ott tér le a kamionos tervezés –, így két közeli pont fogja közre, és a köztük
    * lévő rövid keresés megtalálja az átjárót.
    */
-  const room = MAX_LOCATIONS - waypoints.length;
+  let room = MAX_LOCATIONS - waypoints.length;
   if (room < 1) return null;
   const nearest = (target: number, lo: number, hi: number): Cand | null => {
     let best: Cand | null = null;
@@ -559,6 +622,9 @@ async function guidedCandidate(waypoints: Waypoint[], v: Vehicle, o: RouteOption
     if (len > 45) add(nearest(r.k1 - 20, r.k0, r.k1));
   }
   // 2. kör: a maradék keret a hosszú szakaszok belsejébe, egyenletesen (legfeljebb ~60 km-es közök)
+  // (ha a rövid szakaszok már elvitték a keretet, legfeljebb 4 pont ráadás: a kérést ilyenkor kettébontjuk – a hosszú
+  // szakasz közepe különben irányítás nélkül maradna, pl. Prága és Lipcse között)
+  if (order[0].k1 - order[0].k0 > 100) room = Math.max(room, Math.min(room + 4, picks.length + 3));
   for (const r of order) {
     const len = r.k1 - r.k0 - 40;
     if (len <= 60) continue;
@@ -585,18 +651,17 @@ async function guidedCandidate(waypoints: Waypoint[], v: Vehicle, o: RouteOption
   };
   const locations = build(picks);
   if (DEBUG) console.log("[guided] szakaszok", runs.map((r) => `${r.k0.toFixed(0)}–${r.k1.toFixed(0)} km`).join(", "), "| pontok", picks.map((c) => `${pointOf(c)[1].toFixed(3)},${pointOf(c)[0].toFixed(3)}`).join(" "));
-  if (locations.length > MAX_LOCATIONS) return null;
   let trip: VTrip;
   let strict = true;
   try {
-    [trip] = await truckRoute(locations, v, o, 0, avoid, light);
+    trip = await truckRouteVia(locations, v, o, avoid, light);
   } catch (e) {
     if (DEBUG) console.log("[guided] hiba", String((e as Error).message));
     // valamelyik pont nem illeszthető szigorúan (pl. alsóbbrendű úton van): még egyszer, kötetlen illesztéssel
     if (!/No suitable edges/i.test(String((e as Error).message))) return null;
     strict = false;
     try {
-      [trip] = await truckRoute(build(picks, false), v, o, 0, avoid, light);
+      trip = await truckRouteVia(build(picks, false), v, o, avoid, light);
     } catch {
       return null;
     }
@@ -605,13 +670,14 @@ async function guidedCandidate(waypoints: Waypoint[], v: Vehicle, o: RouteOption
   // rosszul eső irányító pont: ahol a kamion a pont körül kerülőt tesz (le- és visszahajt, visszafordul), mert ott
   // nem követheti az autós nyomvonalat. Ezeket a pontokat elhagyva újratervezünk, és a gyorsabb marad.
   const tc = tripCoords(trip);
-  const bad = picks.filter((c) => localDetour(tc, pointOf(c)) > 1.3);
+  const sp = spurs(trip);
+  const bad = picks.filter((c) => localDetour(tc, pointOf(c)) > 1.3 || sp.some((line) => line.some((q) => hav(q, pointOf(c)) < 15)));
   if (DEBUG && bad.length) console.log("[guided] kerülőt okozó pontok:", bad.map((c) => `${pointOf(c)[1].toFixed(3)},${pointOf(c)[0].toFixed(3)}`).join(" "));
   if (bad.length) {
     const rest = picks.filter((c) => !bad.includes(c));
     if (!rest.length) return null;
     try {
-      const [again] = await truckRoute(build(rest, strict), v, o, 0, avoid, light);
+      const again = await truckRouteVia(build(rest, strict), v, o, avoid, light);
       if (DEBUG) console.log("[guided] a rossz pontok nélkül", again.summary.length.toFixed(0), "km", (again.summary.time / 3600).toFixed(2), "h");
       if (again.summary.time < trip.summary.time) trip = again;
     } catch { /* marad az első */ }

@@ -176,7 +176,7 @@ function Results({ routes, selected, onSelect, costs, onAddStop, onRemoveStop, o
             </div>
           ))}
         </dl>
-        <div className="mt-2 text-xs text-slate-400">Üzemanyag: {Math.round(r.fuelLiters)} liter · {r.schedule.days} naptári nap (napi költségek) · útdíj nettó, ÁFA nélkül</div>
+        <div className="mt-2 text-xs text-slate-400">Üzemanyag: {Math.round(r.fuelLiters)} liter{r.fuelAvgPrice !== undefined ? ` (saját kutak, átlag ${r.fuelAvgPrice.toFixed(2).replace(".", ",")} €/l)` : ""} · {r.schedule.days} naptári nap (napi költségek) · útdíj nettó, ÁFA nélkül</div>
       </section>
 
       <RouteTimeline route={r} onHover={onSectionHover} onFocus={onSectionFocus} active={activeSection} />

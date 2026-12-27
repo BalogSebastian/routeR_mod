@@ -25,6 +25,8 @@ export interface ISettings {
   userId: Types.ObjectId;
   /** vehicle, costs, fleet, noGo, crossings… (a tervező mentett beállításai) */
   data: Record<string, unknown>;
+  /** hol szokott tankolni (lib/fuelprefs.ts) – külön mező, hogy a tervező mentése ne írhassa felül */
+  fuel?: Record<string, unknown>;
   updatedAt: Date;
 }
 
@@ -130,7 +132,7 @@ const userSchema = new Schema<IUser>(
 );
 
 const settingsSchema = new Schema<ISettings>(
-  { userId: { type: Schema.Types.ObjectId, required: true, unique: true }, data: { type: Schema.Types.Mixed, default: {} } },
+  { userId: { type: Schema.Types.ObjectId, required: true, unique: true }, data: { type: Schema.Types.Mixed, default: {} }, fuel: { type: Schema.Types.Mixed } },
   { timestamps: { createdAt: false, updatedAt: true } },
 );
 

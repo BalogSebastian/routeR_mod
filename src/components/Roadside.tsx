@@ -4,7 +4,8 @@ import { memo, useMemo, useRef, useState } from "react";
 import { elevationStats, smooth, type ElevationProfile } from "@/lib/elevation";
 import { dt, flag } from "@/lib/format";
 import { wxIcon, wxWarnings, type WxStop } from "@/lib/weather";
-import { DIESEL, dieselNet, brandStyle, filterFuel, fuelTags, OTHER, POI_RADII, PARK_NAMES, refuelPlan, type CamPoi, type FuelPoi, type ParkPoi, type PoiData, type PoiSettings } from "@/lib/pois";
+import { DIESEL, dieselNet, brandStyle, filterFuel, fuelTags, OTHER, POI_RADII, PARK_NAMES, type CamPoi, type FuelPoi, type ParkPoi, type PoiData, type PoiSettings } from "@/lib/pois";
+import { stationId } from "@/lib/fuelprefs";
 import type { LngLat, RouteResult } from "@/lib/types";
 import { Ico } from "./ui";
 
@@ -25,6 +26,11 @@ interface Props {
   /** a diagram fölött mozgó egér helye a térképen */
   onHoverPoint: (p: LngLat | null) => void;
   onAddStop: (p: FuelPoi) => void;
+  /** a tankolási terv megállói (a domborzati profilon jelölve) */
+  refuels: { km: number }[];
+  /** a mentett saját kutak azonosítói */
+  favIds: Set<string>;
+  onFav: (p: FuelPoi) => void;
 }
 
 const kmFmt = (v: number) => `${v < 100 ? v.toFixed(1).replace(".", ",") : Math.round(v)} km`;
@@ -128,7 +134,7 @@ function Profile({ p, route, cams, refuels, onHover, onFocus }: { p: ElevationPr
   );
 }
 
-function Roadside({ route, consumption, weight, settings: s, onSettings, data, status, elev, elevStatus, wx, wxStatus, onFocus, onHoverPoint, onAddStop }: Props) {
+function Roadside({ route, consumption, weight, settings: s, onSettings, data, status, elev, elevStatus, wx, wxStatus, onFocus, onHoverPoint, onAddStop, refuels, favIds, onFav }: Props) {
   const [tab, setTab] = useState<"all" | "fuel" | "cams" | "parks">("all");
   const [limit, setLimit] = useState(40);
   const [moreBrands, setMoreBrands] = useState(false);
@@ -143,10 +149,6 @@ function Roadside({ route, consumption, weight, settings: s, onSettings, data, s
     return [...m].sort((a, b) => (a[0] === OTHER ? 1 : b[0] === OTHER ? -1 : b[1] - a[1]));
   }, [fuelBase]);
   const stats = useMemo(() => (elev ? elevationStats(elev) : null), [elev]);
-  const plan = useMemo(
-    () => (s.fuel && s.tank > 0 && data ? refuelPlan(route.roadKm, consumption, s.tank, s.level, fuel) : null),
-    [s.fuel, s.tank, s.level, data, route.roadKm, consumption, fuel],
-  );
   const parks = useMemo(() => (data?.parks ?? []).filter((p) => p.d <= Math.max(500, s.radius)), [data, s.radius]);
   const rows = useMemo(() => {
     const on = (k: "fuel" | "cams" | "parks") => s[k] && (tab === "all" || tab === k);
@@ -177,7 +179,7 @@ function Roadside({ route, consumption, weight, settings: s, onSettings, data, s
         <span className="flex h-9 w-9 shrink-0 items-center justify-center bg-black text-[#00ff9d]"><Ico name="pin" className="h-[18px] w-[18px]" /></span>
         <div className="min-w-0 flex-1">
           <h2 className="text-[14px] font-black uppercase leading-tight tracking-tight text-black">Az út mentén</h2>
-          <p className="mt-0.5 text-[11.5px] leading-snug text-black/50 dark:text-slate-400">Időjárás, traffipaxok, benzinkutak, parkolók, tankolási terv és domborzat a kiválasztott útvonalon</p>
+          <p className="mt-0.5 text-[11.5px] leading-snug text-black/50 dark:text-slate-400">Időjárás, traffipaxok, benzinkutak, parkolók és domborzat a kiválasztott útvonalon</p>
         </div>
       </header>
 
@@ -256,7 +258,7 @@ function Roadside({ route, consumption, weight, settings: s, onSettings, data, s
           {stats && <span className="normal-case tracking-normal text-black/60">↑ {stats.ascent.toLocaleString("hu-HU")} m · ↓ {stats.descent.toLocaleString("hu-HU")} m · csúcs {stats.max} m</span>}
         </div>
         {elev ? (
-          <Profile p={elev} route={route} cams={s.cams ? cams : []} refuels={plan?.stops ?? []} onHover={onHoverPoint} onFocus={onFocus} />
+          <Profile p={elev} route={route} cams={s.cams ? cams : []} refuels={refuels} onHover={onHoverPoint} onFocus={onFocus} />
         ) : (
           <div className="flex h-[150px] items-center justify-center border-2 border-dashed border-black/20 text-[12px] text-black/45">
             {elevStatus === "error" ? "A magasságadat most nem érhető el." : <span className="flex items-center gap-2"><span className="spinner-ink" /> Magasságprofil betöltése…</span>}
@@ -332,21 +334,10 @@ function Roadside({ route, consumption, weight, settings: s, onSettings, data, s
             </div>
           )}
 
-          {/* tankolási terv */}
+          {/* gázolajárak */}
           <div className="border-2 border-black bg-[#f4fff9] p-2.5">
-            <div className={`mb-2 ${LABEL} !text-black`}>Tankolási terv</div>
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block">
-                <span className="mb-1 block text-[10.5px] font-bold text-black/55">Tank (liter, 0 = nincs terv)</span>
-                <input type="number" min={0} step={50} className="field w-full" value={s.tank} onChange={(e) => set({ tank: Math.max(0, Math.min(2000, parseFloat(e.target.value) || 0)) })} />
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-[10.5px] font-bold text-black/55">Induló szint: {s.level}%</span>
-                <input type="range" min={10} max={100} step={5} className="mt-2 w-full accent-black" value={s.level} onChange={(e) => set({ level: parseInt(e.target.value, 10) })} />
-              </label>
-            </div>
             {priceRows.list.length > 0 && priceRows.min !== null && (
-              <div className="mt-2.5">
+              <div>
                 <div className="mb-1 text-[10.5px] font-bold text-black/55">Gázolaj-átlagár az útvonal országaiban (nettó, €/liter)</div>
                 <div className="flex flex-wrap gap-1">
                   {priceRows.list.map((c) => (
@@ -356,41 +347,7 @@ function Roadside({ route, consumption, weight, settings: s, onSettings, data, s
                     </span>
                   ))}
                 </div>
-                {priceRows.max !== null && priceRows.max - priceRows.min >= 0.03 && s.tank > 0 && (
-                  <p className="mt-1.5 text-[11.5px] leading-snug text-black/70">
-                    A legolcsóbb és a legdrágább ország között egy {s.tank} literes tankolás kb. <b>{Math.round((priceRows.max - priceRows.min) * s.tank)} € különbség</b>.
-                  </p>
-                )}
                 <p className="mt-1 text-[10px] leading-snug text-black/40">Országos átlagár, ÁFA nélkül – {DIESEL.source}, {DIESEL.date}. A kutak tényleges ára és a flottakártya-kedvezmény eltérhet.</p>
-              </div>
-            )}
-            {plan && (
-              <div className="mt-2 text-[12px] leading-snug">
-                {plan.stops.length === 0 ? (
-                  <p className="font-bold text-emerald-800">✓ Tankolás nélkül megvan: a hatótáv kb. {Math.round(plan.rangeKm)} km, az út {Math.round(route.roadKm)} km (10% tartalékkal számolva).</p>
-                ) : (
-                  <>
-                    <p className="mb-1.5 text-black/70">Hatótáv most kb. <b>{Math.round(plan.rangeKm)} km</b>, tele tankkal <b>{Math.round(plan.fullKm)} km</b> (10% tartalékkal) – <b>{plan.stops.length} tankolás</b> kell:</p>
-                    <ol className="space-y-1.5">
-                      {plan.stops.map((st, i) => (
-                        <li key={i} className="flex items-center gap-2 border-2 border-sky-300 bg-white p-1.5">
-                          <span className="flex h-6 w-6 shrink-0 items-center justify-center bg-sky-500 font-mono text-[11px] font-black text-white">{i + 1}</span>
-                          {st.station ? (
-                            <>
-                              <BrandBadge brand={st.station.brand} small />
-                              <button type="button" className="min-w-0 flex-1 truncate text-left font-bold" onClick={() => onFocus(st.station!.lat, st.station!.lon)}>
-                                {st.station.cc ? `${flag(st.station.cc)} ` : ""}{st.station.brand || st.station.name || "Benzinkút"} <span className="font-mono text-[10.5px] font-bold text-black/45">· {Math.round(st.station.km)}. km · legkésőbb {Math.round(st.latestKm)}. km{dieselNet(st.station.cc) ? ` · ~${dieselNet(st.station.cc)!.toFixed(2).replace(".", ",")} €/l` : ""}</span>
-                              </button>
-                              <button type="button" className="shrink-0 border-2 border-black bg-[#00ff9d] px-1.5 py-0.5 text-[10.5px] font-black uppercase" onClick={() => onAddStop(st.station!)}>+ megálló</button>
-                            </>
-                          ) : (
-                            <span className="font-bold text-red-700">Legkésőbb a {Math.round(st.latestKm)}. km-ig tankolni kell, de a szűrőknek megfelelő kút nincs előtte – lazíts a szűrőkön.</span>
-                          )}
-                        </li>
-                      ))}
-                    </ol>
-                  </>
-                )}
               </div>
             )}
           </div>
@@ -435,6 +392,9 @@ function Roadside({ route, consumption, weight, settings: s, onSettings, data, s
                       </>
                     )}
                   </button>
+                  {r.t === "f" && (favIds.has(stationId(r.p.lat, r.p.lon))
+                    ? <span className="shrink-0 bg-[#00ff9d] px-1 text-[13px] leading-tight" title="Saját kút">★</span>
+                    : <button type="button" className="shrink-0 px-1 text-[15px] leading-none text-black/30 transition hover:text-black" onClick={() => onFav(r.p)} title="Itt szoktam tankolni – mentés saját kútnak" aria-label={`${r.p.brand || r.p.name || "Benzinkút"} mentése saját kútnak`}>☆</button>)}
                   {r.t === "f" && <button type="button" className="shrink-0 border-2 border-black px-1.5 py-0.5 text-[10px] font-black uppercase opacity-0 transition focus:opacity-100 group-hover:opacity-100" onClick={() => onAddStop(r.p)} title="Tankolási megállóként az útvonalba">+ megálló</button>}
                 </li>
               ))}

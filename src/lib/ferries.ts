@@ -50,11 +50,12 @@ export const FERRIES: FerryLine[] = [
   { id: "puttgarden-rodby", name: "Puttgarden – Rødby", operator: "Scandlines", kind: "ferry", region: "Balti-tenger", a: { name: "Puttgarden", lat: 54.5, lon: 11.226 }, b: { name: "Rødby", lat: 54.656, lon: 11.351 }, durationH: 0.75, checkInH: 0.5, priceEur: 303, berth: false, departures: "30 percenként, 0–24", note: "Hivatalos 2026-os tarifa 17 m-re 265,30 € + kb. 38 € BAF/ETS/GIR pótlék (2026. júl.), ÁFA nélkül; sofőr ingyen.", confidence: "official", asOf: "2026.01.01 (Scandlines tarifa)" },
   { id: "rostock-gedser", name: "Rostock – Gedser", operator: "Scandlines", kind: "ferry", region: "Balti-tenger", a: { name: "Rostock Überseehafen", lat: 54.153, lon: 12.105 }, b: { name: "Gedser", lat: 54.574, lon: 11.927 }, durationH: 2.0, checkInH: 0.75, priceEur: 275, berth: false, departures: "8–9 / nap", note: "Hivatalos tarifa 17 m-re 236,20 € + GIR 1,66 €/m + havi BAF/ETS (becsült összesen ~275 €); sofőr ingyen.", confidence: "official", asOf: "2026 (Scandlines tarifa)" },
   { id: "helsingor-helsingborg", name: "Helsingør – Helsingborg", operator: "Øresundslinjen (Molslinjen)", kind: "ferry", region: "Balti-tenger", a: { name: "Helsingør", lat: 56.037, lon: 12.615 }, b: { name: "Helsingborg", lat: 56.043, lon: 12.693 }, durationH: 0.33, checkInH: 0.5, priceEur: 201, berth: false, departures: "15–20 percenként, 0–24", note: "Hivatalos 2026: „kamion 26 m-ig” 169,30 € + ~1,89 €/m energia-pótlék, ÁFA nélkül; sofőr ingyen.", confidence: "official", asOf: "2026 (Molslinjen tarifa)" },
-  { id: "rostock-trelleborg", name: "Rostock – Trelleborg", operator: "TT-Line / Stena Line", kind: "ferry", region: "Balti-tenger", a: { name: "Rostock Überseehafen", lat: 54.153, lon: 12.105 }, b: { name: "Trelleborg", lat: 55.367, lon: 13.155 }, durationH: 6.0, checkInH: 1.0, priceEur: 500, berth: true, departures: "5–7 / nap", note: "Szerződéses méterár (TT-Line: min. 132 € + 14,50 € hajózási díj + BAF/ETS) – BECSLÉS. Egy sofőr benne; fekhely.", confidence: "estimate", asOf: "2026" },
-  { id: "travemunde-trelleborg", name: "Travemünde – Trelleborg", operator: "TT-Line", kind: "ferry", region: "Balti-tenger", a: { name: "Travemünde Skandinavienkai", lat: 53.952, lon: 10.858 }, b: { name: "Trelleborg", lat: 55.367, lon: 13.155 }, durationH: 8.0, checkInH: 1.0, priceEur: 550, berth: true, departures: "3–4 / nap", note: "Szerződéses méterár (min. 156 € + 14,50 € + BAF/ETS) – BECSLÉS. Fekhely.", confidence: "estimate", asOf: "2026", via: [[11.2,54.3], [12.6,54.9]] },
+  { id: "rostock-trelleborg", name: "Rostock – Trelleborg", operator: "TT-Line / Stena Line", kind: "ferry", region: "Balti-tenger", a: { name: "Rostock Überseehafen", lat: 54.153, lon: 12.105 }, b: { name: "Trelleborg", lat: 55.3695, lon: 13.1625 }, durationH: 6.0, checkInH: 1.0, priceEur: 500, berth: true, departures: "5–7 / nap", note: "Szerződéses méterár (TT-Line: min. 132 € + 14,50 € hajózási díj + BAF/ETS) – BECSLÉS. Egy sofőr benne; fekhely.", confidence: "estimate", asOf: "2026" },
+  { id: "travemunde-trelleborg", name: "Travemünde – Trelleborg", operator: "TT-Line", kind: "ferry", region: "Balti-tenger", a: { name: "Travemünde Skandinavienkai", lat: 53.952, lon: 10.858 }, b: { name: "Trelleborg", lat: 55.3695, lon: 13.1625 }, durationH: 8.0, checkInH: 1.0, priceEur: 550, berth: true, departures: "3–4 / nap", note: "Szerződéses méterár (min. 156 € + 14,50 € + BAF/ETS) – BECSLÉS. Fekhely.", confidence: "estimate", asOf: "2026", via: [[11.2,54.3], [12.6,54.9]] },
   { id: "travemunde-malmo", name: "Travemünde – Malmö", operator: "Finnlines", kind: "ferry", region: "Balti-tenger", a: { name: "Travemünde Skandinavienkai", lat: 53.952, lon: 10.858 }, b: { name: "Malmö", lat: 55.625, lon: 12.995 }, durationH: 9.0, checkInH: 1.0, priceEur: 600, berth: true, departures: "3–4 / nap", note: "Nincs nyilvános alapár – BECSLÉS. Kabin + étkezés.", confidence: "estimate", asOf: "2026", via: [[11.2,54.3], [12.6,54.9], [12.8,55.4]] },
   { id: "kiel-goteborg", name: "Kiel – Göteborg", operator: "Stena Line", kind: "ferry", region: "Balti-tenger", a: { name: "Kiel Schwedenkai", lat: 54.326, lon: 10.142 }, b: { name: "Göteborg", lat: 57.693, lon: 11.913 }, durationH: 14.5, checkInH: 1.5, priceEur: 800, berth: true, departures: "1 / nap (éjszakai)", note: "Nincs nyilvános alapár – BECSLÉS. Kabin.", confidence: "estimate", asOf: "2026", via: [[10.25,54.5], [10.9,55.0], [11.05,55.7], [11.5,56.6]] },
-  { id: "swinoujscie-ystad", name: "Świnoujście – Ystad", operator: "Unity Line / Polferries", kind: "ferry", region: "Balti-tenger", a: { name: "Świnoujście", lat: 53.911, lon: 14.262 }, b: { name: "Ystad", lat: 55.426, lon: 13.823 }, durationH: 7.0, checkInH: 1.0, priceEur: 600, berth: true, departures: "3–5 / nap", note: "Hivatalos POLSCA tarifa: 25 €/megkezdett m (17 m = 425 €) + BES 10,30 €/m ≈ 600 € nettó; egy sofőr fekhellyel és 2 étkezéssel.", confidence: "official", asOf: "2026.03.30 (POLSCA tarifa)", via: [[14.3,54.1]] },
+  { id: "swinoujscie-trelleborg", name: "Świnoujście – Trelleborg", operator: "TT-Line / POLSCA (Unity Line)", kind: "ferry", region: "Balti-tenger", a: { name: "Świnoujście (Warszów)", lat: 53.89918, lon: 14.26084 }, b: { name: "Trelleborg", lat: 55.3695, lon: 13.1625 }, durationH: 7.0, checkInH: 1.5, priceEur: 687, berth: true, departures: "TT-Line: 1–2 / nap (6–7,5 óra), mellette POLSCA-járatok", note: "Hivatalos POLSCA tarifa: 25 €/megkezdett m + BES 10,30 €/m + ETS 5,09 €/m → 17 m ≈ 687 € nettó; egy sofőr hellyel és 2 étkezéssel. Szerződéses ár ennél kedvezőbb lehet.", confidence: "official", asOf: "2026.12 (POLSCA tarifa + ETS)", via: [[14.27,53.94], [14.2,54.2]] },
+  { id: "swinoujscie-ystad", name: "Świnoujście – Ystad", operator: "Unity Line / Polferries", kind: "ferry", region: "Balti-tenger", a: { name: "Świnoujście (Warszów)", lat: 53.89918, lon: 14.26084 }, b: { name: "Ystad", lat: 55.426, lon: 13.823 }, durationH: 7.0, checkInH: 1.0, priceEur: 687, berth: true, departures: "3–5 / nap", note: "Hivatalos POLSCA tarifa: 25 €/megkezdett m + BES 10,30 €/m + ETS 5,09 €/m → 17 m ≈ 687 € nettó; egy sofőr fekhellyel és 2 étkezéssel.", confidence: "official", asOf: "2026.12 (POLSCA tarifa + ETS)", via: [[14.27,53.94], [14.3,54.1]] },
   { id: "gdynia-karlskrona", name: "Gdynia – Karlskrona", operator: "Stena Line", kind: "ferry", region: "Balti-tenger", a: { name: "Gdynia", lat: 54.53, lon: 18.54 }, b: { name: "Karlskrona Verkö", lat: 56.16, lon: 15.64 }, durationH: 10.75, checkInH: 1.5, priceEur: 550, berth: true, departures: "2–3 / nap", note: "Nincs nyilvános alapár – BECSLÉS. Kabin.", confidence: "estimate", asOf: "2026", via: [[18.9,54.75], [17.5,55.6]] },
   { id: "travemunde-helsinki", name: "Travemünde – Helsinki (Vuosaari)", operator: "Finnlines", kind: "ferry", region: "Balti-tenger", a: { name: "Travemünde Skandinavienkai", lat: 53.952, lon: 10.858 }, b: { name: "Helsinki Vuosaari", lat: 60.207, lon: 25.19 }, durationH: 29.0, checkInH: 2.0, priceEur: 1600, berth: true, departures: "heti 6–7", note: "Nincs nyilvános alapár – BECSLÉS. Kabin + étkezés.", confidence: "estimate", asOf: "2026", via: [[11.2,54.3], [13.5,54.8], [18.0,56.5], [20.5,58.6], [23.0,59.7]] },
   { id: "helsinki-tallinn", name: "Helsinki – Tallinn", operator: "Tallink / Eckerö / Viking Line", kind: "ferry", region: "Balti-tenger", a: { name: "Helsinki West Harbour", lat: 60.15, lon: 24.915 }, b: { name: "Tallinn Old City Harbour", lat: 59.445, lon: 24.77 }, durationH: 2.25, checkInH: 1.0, priceEur: 350, berth: false, departures: "15–20 / nap", note: "Nincs nyilvános alapár – BECSLÉS.", confidence: "estimate", asOf: "2026" },
@@ -177,4 +178,45 @@ export function matchFerry(start: LngLat, end: LngLat): { line: FerryLine; rever
     if (d < 40 && (!best || d < best.d)) best = { line: f, reverse: rev < fwd, d };
   }
   return best ? { line: best.line, reverse: best.reverse } : null;
+}
+
+/* ---------- átkelés Svédországba ---------- */
+
+/** a svéd forgalom két fő kamionos járata – ezek elöl, egy koppintással választhatók */
+export const SWEDEN_MAIN = ["swinoujscie-trelleborg", "rostock-trelleborg"];
+/** a kontinens és Svédország közötti összes járat */
+export const SWEDEN_LINES = [...SWEDEN_MAIN, "swinoujscie-ystad", "travemunde-trelleborg", "travemunde-malmo", "kiel-goteborg", "gdynia-karlskrona"];
+
+/** a pont a Skandináv-félszigeten van-e (Svédország / Norvégia) – durva, de a kompválasztóhoz elég */
+export function inScandinavia(p: { lat: number; lon: number }): boolean {
+  const { lat, lon } = p;
+  if (lat < 55.3 || lon < 4.3 || lon > 24.2) return false;
+  if (lat < 63.3 && lon > 19.4) return false; // Åland, Dél-Finnország, Baltikum
+  if (lat < 65.5 && lon > 21.6) return false; // Finnország (Umeå és Skellefteå svéd)
+  if (lat < 57.8 && lon < 11.05) return false; // Jylland (Norvégia déli csúcsa 57,97)
+  if (lat < 56.2 && lon < 12.75 && !(lat > 56.02 && lon > 12.64)) return false; // Sjælland, Koppenhága (Helsingborg svéd)
+  if (lat < 55.33 && lon > 14.6) return false; // Bornholm
+  return true;
+}
+
+/** A kontinensről a félszigetre (vagy vissza) lépő első pontpár második elemének indexe; -1, ha nincs */
+export function swedenCrossing(wps: (Waypoint | null)[]): number {
+  let prev: Waypoint | null = null;
+  for (let i = 0; i < wps.length; i++) {
+    const w = wps[i];
+    if (!w || w.ferry) continue;
+    if (prev && inScandinavia(prev) !== inScandinavia(w)) return i;
+    prev = w;
+  }
+  return -1;
+}
+
+export const swedenFerryOf = (wps: (Waypoint | null)[]) => wps.find((w) => w?.ferry && SWEDEN_LINES.includes(w.ferry))?.ferry;
+
+/** a választott svéd átkelés a pontlistában: a járat az átkelő pontpár közé kerül (null = híd, járat nélkül) */
+export function withSwedenFerry<T extends Waypoint | null>(wps: T[], id: string | null): (T | Waypoint)[] {
+  const base = wps.filter((w) => !(w?.ferry && SWEDEN_LINES.includes(w.ferry)));
+  const line = id ? ferryById(id) : undefined;
+  const at = line ? swedenCrossing(base) : -1;
+  return !line || at < 0 ? base : [...base.slice(0, at), ferryWaypoint(line), ...base.slice(at)];
 }

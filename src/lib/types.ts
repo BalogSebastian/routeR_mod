@@ -21,6 +21,9 @@ export interface Waypoint {
   gate?: string;
   /** a megállás hossza ezen a ponton (perc): rakodás, tankolás, várakozás */
   stopMin?: number;
+  /** tankolási megálló: a kút azonosítója (lib/fuelprefs.ts); fuelAuto: a terv tette be, nem a felhasználó */
+  fuel?: string;
+  fuelAuto?: boolean;
 }
 
 export type CargoKind = "load" | "unload" | "both" | "none";
@@ -291,6 +294,8 @@ export interface RouteResult {
   specialsTotalEur: number;
   fuelLiters: number;
   fuelCostEur: number;
+  /** átlagos literár, ha a saját kutak áraival számoltunk (€/l) */
+  fuelAvgPrice?: number;
   driverCostEur: number;
   vehicleCostEur: number;
   totalEur: number;

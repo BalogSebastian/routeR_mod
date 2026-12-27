@@ -146,39 +146,3 @@ export function fuelTags(p: FuelPoi): string[] {
     f & FUEL_FLAGS.allDay ? "0–24" : "", f & FUEL_FLAGS.dkv ? "DKV" : "", f & FUEL_FLAGS.uta ? "UTA" : "", f & FUEL_FLAGS.card ? "flottakártya" : "", f & FUEL_FLAGS.auto ? "automata" : "",
   ].filter(Boolean);
 }
-
-export interface RefuelStop {
-  /** eddig a km-ig mindenképp tankolni kell (a tartalék eléréséig) */
-  latestKm: number;
-  /** a javasolt kút (null: nincs megfelelő a szakaszon) */
-  station: FuelPoi | null;
-  km: number;
-}
-
-/**
- * Tankolási terv: hol kell tankolni, hogy a tank a 10%-os tartalék fölött maradjon.
- * A javasolt kút a lehető legkésőbbi, de az olcsóbb ország kútja megelőzi; előny a menetirány szerinti oldal,
- * a kamionos kút és a kis letérés. Tankolás után tele tankkal számolunk.
- */
-export function refuelPlan(totalKm: number, consumption: number, tankL: number, levelPct: number, list: FuelPoi[]): { rangeKm: number; fullKm: number; stops: RefuelStop[] } {
-  const per = Math.max(5, consumption) / 100;
-  const RESERVE = 0.1;
-  const rangeKm = Math.max(0, (tankL * (levelPct / 100 - RESERVE)) / per);
-  const fullKm = (tankL * (1 - RESERVE)) / per;
-  const stops: RefuelStop[] = [];
-  let pos = 0;
-  let reach = rangeKm;
-  while (pos + reach < totalKm && stops.length < 12 && fullKm > 50) {
-    const latest = pos + reach;
-    // minél később, annál jobb (kevesebb megállás) – de az olcsóbb ország kútja megelőzi:
-    // 10 cent / liter különbség kb. 300 km-rel korábbi megállást is megér (pl. tele tank a határ előtt)
-    const score = (p: FuelPoi) => (p.side === "r" ? 0 : 60) + (p.flags & FUEL_FLAGS.hgv ? 0 : 25) + p.d / 20 + (latest - p.km) * 0.12 + (dieselNet(p.cc) ?? 1.6) * 350;
-    const pick = (from: number, to: number) => list.filter((p) => p.km > from && p.km < to).sort((a, b) => score(a) - score(b))[0] ?? null;
-    const station = pick(pos + 10, latest - 15) ?? pick(pos + 2, latest - 2);
-    stops.push({ latestKm: latest, station, km: station?.km ?? latest });
-    if (!station) break;
-    pos = station.km;
-    reach = fullKm;
-  }
-  return { rangeKm, fullKm, stops };
-}

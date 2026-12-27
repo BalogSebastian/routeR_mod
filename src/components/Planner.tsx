@@ -16,9 +16,13 @@ import type { WxPoint, WxStop } from "@/lib/weather";
 import { filterFuel, loadPoiSettings, savePoiSettings, type FuelPoi, type PoiData, type PoiSettings } from "@/lib/pois";
 import { addStop, applyPlan, autoPlan, cumulative, fractionAtHours, hoursAt, pointAtFraction, snapToRoute, type PlanStop } from "@/lib/schedule";
 import { DEFAULT_COSTS, VEHICLE_PRESETS } from "@/lib/presets";
-import { FERRIES, ferryById, ferryWaypoint } from "@/lib/ferries";
+import { FERRIES, ferryById, ferryWaypoint, SWEDEN_LINES, swedenCrossing, swedenFerryOf, withSwedenFerry } from "@/lib/ferries";
+import { favOf, favsAlong, hasFuelPrefs, mutateFuelPrefs, planFuel, stationId, withFav, type FuelPlan, type FuelPrefs, type PlanStation } from "@/lib/fuelprefs";
+import FuelPlanCard from "./FuelPlanCard";
+import SwedenPicker from "./SwedenPicker";
 import { COUNTRY_NAMES } from "@/lib/country-names";
 import { dt, dur, eur, flag, km } from "@/lib/format";
+import { NAV_ICONS } from "@/lib/nav";
 import LogoutButton from "./app/LogoutButton";
 import RouteNet from "./app/RouteNet";
 import { BUILTIN_CROSSINGS, MODE_LABEL } from "@/lib/crossings";
@@ -52,6 +56,8 @@ export interface Saved {
   crossingsOff?: string[];
   /** Svájc alapértelmezett No-Go zóna – egyszer hozzáadva a régi beállításokhoz is */
   chDefault?: boolean;
+  /** alapértelmezett svéd átkelés: a kompjárat azonosítója, vagy "road" (Dánián át) */
+  swedenFerry?: string;
 }
 
 /** a régi (v1) költség-beállítások átvétele: a napi költségek új mezők */
@@ -78,6 +84,7 @@ const RAIL = [
   { href: "/app/drivers", label: "Sofőr-linkek", icon: "M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z", active: false },
   { href: "/app/quote", label: "Árajánlat", icon: "M14 3H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V9l-6-6zM14 3v6h6M15 12.6a3 3 0 100 4.8M9 14h4.5M9 16h4.5", active: false },
   { href: "/app/places", label: "Helyeim", icon: "M12 21s-7-6.2-7-12a7 7 0 1114 0c0 5.8-7 12-7 12zM12 11.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z", active: false },
+  { href: "/app/fuel", label: "Tankolás", icon: NAV_ICONS.fuel, active: false },
   { href: "/app/settings", label: "Fiók", icon: "M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c0-4 4-6 8-6s8 2 8 6", active: false },
 ];
 const NONE: BorderCrossing[] = [];
@@ -114,7 +121,11 @@ const shortLabel = (l: string) => l.split(/[—,]/)[0].trim();
 
 export interface InitialTrip { id: string; name: string; waypoints: Waypoint[]; vehicle: Vehicle; options: Partial<RouteOptions> }
 
-export default function Planner({ initialSaved, initialTrip }: { initialSaved: Saved; initialTrip: InitialTrip | null }) {
+/** a tankolási terv alapja: ha ez nem változott, a betervezett kutak a helyükön maradnak */
+const routeSig = (wps: (Waypoint | null)[]) => wps.filter((w) => w && !w.fuel).map((w) => `${w!.lat.toFixed(5)},${w!.lon.toFixed(5)}`).join("|");
+const NO_FUEL: string[] = [];
+
+export default function Planner({ initialSaved, initialTrip, initialFuel }: { initialSaved: Saved; initialTrip: InitialTrip | null; initialFuel: FuelPrefs }) {
   // a #CROSS-ból nyitott tervezés (?cross=…): a fuvar megállóival indul, „Mentés a CROSS-ba” gombbal
   const [cross] = useState<CrossPayload | null>(() => readCrossPayload());
   const [crossState, setCrossState] = useState<{ ok: boolean; text: string } | null>(null);
@@ -183,6 +194,19 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
   const [elev, setElev] = useState<{ key: LngLat[] | null; data: ElevationProfile | null; status: "idle" | "loading" | "error" }>({ key: null, data: null, status: "idle" });
   const [hoverPt, setHoverPt] = useState<LngLat | null>(null);
   const [wx, setWx] = useState<{ key: string; data: WxStop[] | null; status: "idle" | "loading" | "error" }>({ key: "", data: null, status: "idle" });
+  // --- hol szokott tankolni: a fiókba mentett kutak + a fuvarra szóló kézi módosítások ---
+  const [fuelPrefs, setFuelPrefs] = useState<FuelPrefs>(() => (initialFuel.tank || hasFuelPrefs(initialFuel) ? initialFuel : { ...initialFuel, tank: poiSet.tank }));
+  const [fuelPins, setFuelPins] = useState<string[]>([]);
+  const [fuelBans, setFuelBans] = useState<string[]>([]);
+  const [fuelPrices, setFuelPrices] = useState<Record<string, number>>({});
+  const [fuelOff, setFuelOff] = useState(false);
+  const [fuelError, setFuelError] = useState<string | null>(null);
+  /** amelyik tervhez a kutak már bekerültek (mentett / megosztott fuvarnál a meglévő pontok maradnak) */
+  const fuelDone = useRef<string | null>(null);
+  // --- svéd átkelés ---
+  const [swedenPreset, setSwedenPreset] = useState<string | undefined>(saved.swedenFerry);
+  /** a felhasználó ennél a fuvarnál már választott (vagy mentett fuvart nyitott meg): az alapértelmezés nem írja felül */
+  const [swedenPicked, setSwedenPicked] = useState(() => !!shared.w && !cross);
   const [flyover, setFlyover] = useState(false);
   const [pickIdx, setPickIdx] = useState<number | null>(null);
   const [panelOpen, setPanelOpen] = useState(true);
@@ -199,8 +223,8 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
   const settingsPayload = useMemo(() => JSON.stringify({
     vehicle, costs, fleet, defaultFleet,
     noGo: options.noGo, ferryOverrides: options.ferryOverrides, flexRules: options.flexRules, waitBans: options.waitBans,
-    crossings: options.crossings, crossingsOff: options.crossingsOff, chDefault: true,
-  } satisfies Saved), [vehicle, costs, fleet, defaultFleet, options.noGo, options.ferryOverrides, options.flexRules, options.waitBans, options.crossings, options.crossingsOff]);
+    crossings: options.crossings, crossingsOff: options.crossingsOff, chDefault: true, swedenFerry: swedenPreset,
+  } satisfies Saved), [swedenPreset, vehicle, costs, fleet, defaultFleet, options.noGo, options.ferryOverrides, options.flexRules, options.waitBans, options.crossings, options.crossingsOff]);
   const lastSettings = useRef(settingsPayload);
   useEffect(() => {
     if (lastSettings.current === settingsPayload) return;
@@ -246,8 +270,22 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
 
   const ready = waypoints.every(Boolean);
 
-  const calc = async (wpsIn: (Waypoint | null)[] = waypoints, carry?: PlanStop[], keep = false) => {
-    if (!wpsIn.every(Boolean)) return;
+  const fuelKey = (wps: (Waypoint | null)[]) => `${routeSig(wps)}#${vehicle.consumption}#${fuelPrefs.tank}#${poiSet.level}#${fuelPrefs.detourKm}#${fuelPrefs.stations.map((x) => x.id).join()}#${fuelPrefs.brands.map((b) => b.name).join()}`;
+
+  /** refuel: változott úthoz a tankolást is újratervezi (a megállók / az útvonal finom igazításakor nem) */
+  const calc = async (wpsAsked: (Waypoint | null)[] = waypoints, carry?: PlanStop[], keep = false, refuel = !keep && !carry, crossingPicked = swedenPicked) => {
+    if (!wpsAsked.every(Boolean)) return;
+    let wpsIn = wpsAsked;
+    // Svédországba / onnan a mentett kompjárattal, ha ennél a fuvarnál még nem választott mást
+    if (!crossingPicked && swedenPreset && swedenPreset !== "road" && !swedenFerryOf(wpsIn) && wpsIn.length < 14) wpsIn = withSwedenFerry(wpsIn, swedenPreset);
+    const key = fuelKey(wpsIn);
+    if (refuel && fuelDone.current !== null && fuelDone.current !== key) {
+      // más út, más tank: a korábban magától betett kutak és a kézi cserék már nem érvényesek
+      wpsIn = wpsIn.filter((w) => !w?.fuelAuto);
+      setFuelPins([]); setFuelBans([]);
+      fuelDone.current = null;
+    } else if (!refuel && fuelDone.current !== null) fuelDone.current = key;
+    if (wpsIn !== wpsAsked) setWaypoints(wpsIn);
     // az előző (még futó) számítás megszakad: csak a legutóbbi eredménye számít
     calcCtrl.current?.abort();
     const ctrl = new AbortController();
@@ -268,7 +306,7 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
       setParkStatus("");
       setPlans(carry ? { 0: carry } : {});
       setSelected(0);
-      const entry: Recent = { label: `${shortLabel(wps[0].label)} → ${shortLabel(wps[wps.length - 1].label)}`, waypoints: wps.filter((w) => !w.via || w.ferry) };
+      const entry: Recent = { label: `${shortLabel(wps[0].label)} → ${shortLabel(wps[wps.length - 1].label)}`, waypoints: wps.filter((w) => (!w.via || w.ferry) && !w.fuelAuto) };
       setRecent((old) => {
         const next = [entry, ...old.filter((x) => x.label !== entry.label)].slice(0, 5);
         try { localStorage.setItem(RECENT, JSON.stringify(next)); } catch { /* privát mód */ }
@@ -368,6 +406,7 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
   useEffect(() => {
     if (autoRan.current || !shared.w || shared.w.length < 2) return;
     autoRan.current = true;
+    if (!cross) fuelDone.current = fuelKey(shared.w);
     const t = setTimeout(() => { void calc(); }, 0);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -406,7 +445,7 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
   // gépelés közben a költség-újraszámolás nem akasztja meg a beviteli mezőket
   const dWeight = useDeferredValue(vehicle.weight);
   const dCosts = useDeferredValue(costs);
-  const routes = useMemo(
+  const timed = useMemo(
     () => rawRoutes.map((r, i) => applyPlan(r, plans[i] ?? autoPlan(r, sched, dWeight), sched, dWeight, dCosts)),
     [rawRoutes, plans, sched, dWeight, dCosts],
   );
@@ -415,7 +454,8 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
   const settled = !stage && !loading;
   const poiReq = useRef<LngLat[] | null>(null);
   const elevReq = useRef<LngLat[] | null>(null);
-  const wantPoi = poiSet.fuel || poiSet.cams || poiSet.parks;
+  const planOn = fuelPrefs.tank > 0;
+  const wantPoi = poiSet.fuel || poiSet.cams || poiSet.parks || planOn;
   useEffect(() => {
     if (!geom || !settled || !wantPoi || poiReq.current === geom) return;
     poiReq.current = geom;
@@ -439,7 +479,7 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
     return () => clearTimeout(t);
   }, [geom, settled]);
   // időjárás az út mentén: ~10 pont, mindegyiken az odaérkezés idejére szóló előrejelzés
-  const selRoute = routes[selected];
+  const selRoute = timed[selected];
   const wxKey = selRoute && geom ? `${selRoute.roadKm.toFixed(1)}|${selRoute.schedule.arrival}|${options.departure}|${geom.length}` : "";
   const wxReq = useRef("");
   useEffect(() => {
@@ -471,14 +511,139 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
   const wxData = poiSet.weather && wx.key === wxKey ? wx.data : null;
   const poiData = poi.key === geom ? poi.data : null;
   const elevData = elev.key === geom ? elev.data : null;
+
+  // --- tankolási terv a megszokott kutakkal ---
+  const ownAlong = useMemo(() => rawRoutes.map((r) => (fuelOff ? [] : favsAlong(r, fuelPrefs.stations, fuelPrefs.detourKm))), [rawRoutes, fuelPrefs.stations, fuelPrefs.detourKm, fuelOff]);
+  const planPrefs = useMemo<FuelPrefs>(() => (fuelOff ? { ...fuelPrefs, stations: [], brands: [] } : fuelPrefs), [fuelPrefs, fuelOff]);
+  const planPois = useMemo(() => {
+    if (!poiData) return null;
+    const chains = new Set(planPrefs.brands.map((b) => b.name));
+    const inWps = new Set(waypoints.map((w) => w?.fuel).filter(Boolean));
+    const ok = new Set(filterFuel(poiData.fuel, poiSet));
+    // a kedvelt láncokra és a már kiválasztott kutakra a szűrők nem vonatkoznak
+    return poiData.fuel.filter((p) => ok.has(p) || (chains.has(p.brand) && p.d <= fuelPrefs.detourKm * 1000) || inWps.has(stationId(p.lat, p.lon)));
+  }, [poiData, poiSet, planPrefs.brands, fuelPrefs.detourKm, waypoints]);
+  const fuelInRoute = useMemo(() => { const l = waypoints.flatMap((w) => (w?.fuel ? [w.fuel] : [])); return l.length ? l : NO_FUEL; }, [waypoints]);
+  const makePlan = (i: number, pins: string[], bans: string[]): FuelPlan | null => (rawRoutes[i] ? planFuel({
+    route: rawRoutes[i], consumption: vehicle.consumption, prefs: planPrefs, levelPct: poiSet.level, basePrice: dCosts.fuelPrice,
+    own: ownAlong[i] ?? [], pois: i === selected ? planPois : null, pins, bans, prices: fuelPrices,
+  }) : null);
+  const fuelPlans = useMemo(
+    () => rawRoutes.map((_, i) => makePlan(i, [...fuelInRoute, ...fuelPins], fuelBans)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rawRoutes, vehicle.consumption, planPrefs, poiSet.level, dCosts.fuelPrice, ownAlong, planPois, selected, fuelInRoute, fuelPins, fuelBans, fuelPrices],
+  );
+  const fuelPlan = fuelPlans[selected] ?? null;
+  const useFuelCost = !fuelOff && fuelPrefs.useCost && hasFuelPrefs(fuelPrefs);
+  const routes = useMemo(() => timed.map((r, i) => {
+    const pl = useFuelCost ? fuelPlans[i] : null;
+    return pl ? { ...r, fuelCostEur: pl.costEur, fuelAvgPrice: pl.avgPrice, totalEur: r.totalEur - r.fuelCostEur + pl.costEur } : r;
+  }), [timed, fuelPlans, useFuelCost]);
+
+  /** kutak beszúrása megállóként, az út menti sorrendjükben */
+  const withStations = (wps: (Waypoint | null)[], list: PlanStation[], auto: boolean): Waypoint[] | null => {
+    const route = rawRoutes[selected];
+    const base = wps.filter((w): w is Waypoint => !!w);
+    if (!route || base.length !== wps.length) return null;
+    const cum = cumulative(route.geometry);
+    const items = base.map((w, i) => ({ w, f: i === 0 ? 0 : i === base.length - 1 ? 1 : snapToRoute(route.geometry, cum, [w.lon, w.lat]).f }));
+    for (const s of list) {
+      if (items.some((x) => x.w.fuel === s.id)) continue;
+      if (items.length >= 14) { setError("Legfeljebb 14 útpont engedélyezett – nem minden tankolás fért az útvonalba."); break; }
+      const at = items.findIndex((x, i) => i > 0 && x.f >= s.f);
+      const w: Waypoint = { lat: s.lat, lon: s.lon, label: `⛽ ${s.brand || s.name || "Benzinkút"}${s.brand && s.name ? ` – ${s.name}` : ""}`.slice(0, 200), cargo: "none", stopMin: 20, fuel: s.id, ...(auto ? { fuelAuto: true } : {}) };
+      items.splice(at < 0 ? items.length - 1 : at, 0, { w, f: s.f });
+    }
+    return items.map((x) => x.w);
+  };
+  const familiar = (p: FuelPlan | null, pins: string[]) => (p?.stops ?? []).filter((x) => x.station.source === "own" || x.station.source === "brand" || pins.includes(x.station.id)).map((x) => x.station);
+  // a számítás végén a terv megszokott kútjai maguktól bekerülnek az útvonalba (egyszer; utána a felhasználóé a szó)
+  const poiSettled = !wantPoi || (poi.key === geom && poi.status !== "loading");
+  useEffect(() => {
+    if (!settled || !geom || !poiSettled || fuelOff || !fuelPrefs.auto || !hasFuelPrefs(fuelPrefs) || !fuelPlan) return;
+    if (routeSig(waypoints) !== routeSig(routeWps)) return;
+    const key = fuelKey(waypoints);
+    if (fuelDone.current === key) return;
+    const t = setTimeout(() => {
+      fuelDone.current = key;
+      const add = familiar(fuelPlan, NO_FUEL).filter((x) => !fuelInRoute.includes(x.id));
+      const next = add.length ? withStations(waypoints, add, true) : null;
+      if (!next || next.length === waypoints.length) return;
+      setWaypoints(next);
+      void calc(next, undefined, true);
+    }, 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settled, geom, poiSettled, fuelOff, fuelPrefs, fuelPlan, waypoints, routeWps]);
+
+  /** kézi csere / kihagyás: a terv többi része ehhez igazodik, és ha a kutak az útvonalban vannak, az is frissül */
+  const replanFuel = (pins: string[], bans: string[], touched: string) => {
+    setFuelPins(pins); setFuelBans(bans);
+    const manual = waypoints.filter((w) => w?.fuel && !w.fuelAuto && w.fuel !== touched).map((w) => w!.fuel!);
+    if (!fuelPrefs.auto && !fuelInRoute.includes(touched)) return;
+    const p = makePlan(selected, [...manual, ...pins], bans);
+    const next = withStations(waypoints.filter((w) => !(w?.fuelAuto || (w?.fuel && w.fuel === touched))), familiar(p, pins), true);
+    if (!next) return;
+    fuelDone.current = fuelKey(next);
+    setWaypoints(next);
+    void calc(next, undefined, true);
+  };
+  const onFuelSwap = useStable((from: string, to: string) => replanFuel([...fuelPins.filter((x) => x !== from && x !== to), to], [...fuelBans.filter((x) => x !== to && x !== from), from], from));
+  const onFuelSkip = useStable((id: string) => replanFuel(fuelPins.filter((x) => x !== id), [...fuelBans.filter((x) => x !== id), id], id));
+  const onFuelReset = useStable(() => {
+    setFuelPins([]); setFuelBans([]); setFuelPrices({});
+    const next = waypoints.filter((w) => !w?.fuelAuto);
+    fuelDone.current = null;
+    if (next.length !== waypoints.length) { setWaypoints(next); void calc(next, undefined, true); }
+  });
+  const onFuelInsert = useStable((list: PlanStation[]) => {
+    const next = withStations(waypoints, list, false);
+    if (!next || next.length === waypoints.length) return;
+    fuelDone.current = fuelKey(next);
+    setWaypoints(next);
+    void calc(next, undefined, true);
+  });
+  const dropFuel = (test: (w: Waypoint) => boolean) => {
+    const next = waypoints.filter((w) => !(w && test(w)));
+    if (next.length === waypoints.length) return;
+    fuelDone.current = fuelKey(next);
+    setWaypoints(next);
+    void calc(next, undefined, true);
+  };
+  const onFuelRemove = useStable((id: string) => { setFuelPins((x) => x.filter((y) => y !== id)); dropFuel((w) => w.fuel === id); });
+  const onFuelOff = useStable((v: boolean) => { setFuelOff(v); if (v) dropFuel((w) => !!w.fuelAuto); else fuelDone.current = null; });
+  const onFuelPrice = useStable((id: string, price: number | undefined) => setFuelPrices((m) => { const c = { ...m }; if (price === undefined) delete c[id]; else c[id] = price; return c; }));
+  const saveFuel = (fn: (p: FuelPrefs) => FuelPrefs) => {
+    setFuelPrefs(fn); setFuelError(null);
+    mutateFuelPrefs(fn).catch((e: Error) => setFuelError(`Nem sikerült a fiókodba menteni: ${e.message}`));
+  };
+  const onFuelPrefs = useStable((patch: Partial<Pick<FuelPrefs, "tank" | "auto" | "useCost">>) => { if (patch.auto) fuelDone.current = null; saveFuel((x) => ({ ...x, ...patch })); });
+  const onFuelSave = useStable((p: Pick<FuelPoi, "lat" | "lon" | "brand" | "name" | "cc" | "flags">) => {
+    const f = favOf(p);
+    // a mentés önmagában ne rendezze át a kész útvonalat
+    if (fuelDone.current !== null || rawRoutes.length) fuelHold.current = true;
+    saveFuel((x) => withFav(x, f));
+  });
+  /** a kutak listájának bővítése után a jelenlegi útvonal marad; a következő számítás már az új listával tervez */
+  const fuelHold = useRef(false);
+  useEffect(() => {
+    if (!fuelHold.current) return;
+    fuelHold.current = false;
+    fuelDone.current = fuelKey(waypoints);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fuelPrefs]);
+  const onFuelLevel = useCallback((level: number) => setPoiSet((s) => { const n = { ...s, level }; savePoiSettings(n); return n; }), []);
+  const favIds = useMemo(() => new Set(fuelPrefs.stations.map((s) => s.id)), [fuelPrefs.stations]);
+  const mapFavs = useMemo(() => (fuelOff ? [] : fuelPrefs.stations.map((s) => ownAlong[selected]?.find((x) => x.id === s.id) ?? s)), [fuelPrefs.stations, ownAlong, selected, fuelOff]);
+
   const mapPois = useMemo(
     () => ((poiData && wantPoi) || wxData ? {
-      fuel: poiData && poiSet.fuel ? filterFuel(poiData.fuel, poiSet) : [],
+      fuel: poiData && poiSet.fuel ? filterFuel(poiData.fuel, poiSet).filter((p) => !favIds.has(stationId(p.lat, p.lon))) : [],
       cams: poiData && poiSet.cams ? poiData.cams : [],
       parks: poiData && poiSet.parks ? poiData.parks.filter((p) => p.d <= Math.max(500, poiSet.radius)) : [],
       wx: wxData ?? [],
     } : null),
-    [poiData, poiSet, wantPoi, wxData],
+    [poiData, poiSet, wantPoi, wxData, favIds],
   );
   const onPoiSettings = useCallback((next: PoiSettings) => { setPoiSet(next); savePoiSettings(next); }, []);
   const onPoiFocus = useCallback((lat: number, lon: number) => setFocus({ lat, lon, t: Date.now() }), []);
@@ -559,7 +724,7 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
   const onWaypointDrag = async (i: number, lat: number, lon: number) => {
     const moved = waypoints.map((x, j) => (j === i ? { ...x, lat, lon, label: `${lat.toFixed(5)}, ${lon.toFixed(5)}` } : x));
     setWaypoints(moved);
-    void calc(moved, undefined, true);
+    void calc(moved, undefined, true, true);
     try {
       const r = await fetch(`/api/geocode?lat=${lat}&lon=${lon}`);
       const j = await r.json();
@@ -615,13 +780,15 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
     const f = snapToRoute(route.geometry, cumulative(route.geometry), [p.lon, p.lat]).f;
     const next = insertVia(f, p.lat, p.lon);
     if (!next) return;
-    const withStop = next.map((w) => (w.via && w.lat === p.lat && w.lon === p.lon ? { lat: p.lat, lon: p.lon, label: `⛽ ${p.brand || p.name || "Benzinkút"}${p.brand && p.name ? ` – ${p.name}` : ""}`, cargo: "none" as CargoKind, stopMin: 20 } : w));
+    const withStop = next.map((w) => (w.via && w.lat === p.lat && w.lon === p.lon ? { lat: p.lat, lon: p.lon, label: `⛽ ${p.brand || p.name || "Benzinkút"}${p.brand && p.name ? ` – ${p.name}` : ""}`, cargo: "none" as CargoKind, stopMin: 20, fuel: stationId(p.lat, p.lon) } : w));
     setWaypoints(withStop);
     void calc(withStop, undefined, true);
   };
   const sOnPoiStop = useStable(onPoiStop);
   const onWaypointRemove = (i: number) => {
     if (i === 0 || i === waypoints.length - 1) return;
+    const gone = waypoints[i];
+    if (gone?.ferry && SWEDEN_LINES.includes(gone.ferry)) { pickSweden(null); return; }
     const next = waypoints.filter((_, j) => j !== i);
     setWaypoints(next);
     void calc(next, undefined, true);
@@ -695,21 +862,33 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
   };
   const crossStatus = useMemo(() => new Map((routes[selected]?.crossings ?? []).map((c) => [c.id, c])), [routes, selected]);
   // az átkelők / a rakodási pontok változásakor újraszámolás
-  const crossKey = JSON.stringify([crossings, crossingsOff, waypoints.map((w) => w?.cargo ?? "")]);
+  // (a tankolás nem rakodás: a kutak be- és kikerülése nem indít külön számítást)
+  const crossKey = JSON.stringify([crossings, crossingsOff, waypoints.filter((w) => !w?.fuel && !w?.ferry).map((w) => w?.cargo ?? "")]);
   const lastCross = useRef(crossKey);
   useEffect(() => {
     if (lastCross.current === crossKey) return;
     lastCross.current = crossKey;
     if (!rawRoutes.length || !waypoints.every(Boolean)) return;
-    const t = setTimeout(() => { void calc(undefined, undefined, true); }, 700);
+    const t = setTimeout(() => { void calc(undefined, undefined, true, true); }, 700);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [crossKey]);
 
   // --- komp / vasút ---
+  /** svéd átkelés választása: a járat cseréje (nem második komp), null = közúton */
+  const pickSweden = (id: string | null) => {
+    setSwedenPicked(true);
+    const next = withSwedenFerry(waypoints, id);
+    if (next.length > 14) { setError("Legfeljebb 14 útpont engedélyezett – előbb törölj egy köztes pontot."); return; }
+    setWaypoints(next);
+    if (rawRoutes.length && next.every(Boolean)) void calc(next, undefined, false, true, true);
+  };
+  const toSweden = swedenCrossing(waypoints) >= 0;
+  const swedenNow = swedenFerryOf(waypoints) ?? (!swedenPicked && swedenPreset && swedenPreset !== "road" ? swedenPreset : null);
   const addFerry = () => {
     const line = ferryById(ferrySel);
     if (!line) return;
+    if (SWEDEN_LINES.includes(line.id) && swedenCrossing(waypoints) >= 0) { pickSweden(line.id); return; }
     if (waypoints.length >= 14) { setError("Legfeljebb 14 útpont engedélyezett."); return; }
     const fw = ferryWaypoint(line);
     // a legkisebb kerülőt adó helyre szúrjuk be
@@ -849,7 +1028,7 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
     }
     const body = {
       name,
-      waypoints: routeWps.map((w) => ({ lat: w.lat, lon: w.lon, label: w.label, ...(w.via ? { via: true } : {}), ...(w.ferry ? { ferry: w.ferry } : {}), ...(w.cargo ? { cargo: w.cargo } : {}), ...(waypoints.find((x) => x && x.lat === w.lat && x.lon === w.lon)?.stopMin ? { stopMin: waypoints.find((x) => x && x.lat === w.lat && x.lon === w.lon)!.stopMin } : {}) })),
+      waypoints: routeWps.map((w) => ({ lat: w.lat, lon: w.lon, label: w.label, ...(w.via ? { via: true } : {}), ...(w.ferry ? { ferry: w.ferry } : {}), ...(w.cargo ? { cargo: w.cargo } : {}), ...(w.fuel ? { fuel: w.fuel } : {}), ...(w.fuelAuto ? { fuelAuto: true } : {}), ...(waypoints.find((x) => x && x.lat === w.lat && x.lon === w.lon)?.stopMin ? { stopMin: waypoints.find((x) => x && x.lat === w.lat && x.lon === w.lon)!.stopMin } : {}) })),
       vehicle,
       options: { avoidTolls: options.avoidTolls, avoidHighways: options.avoidHighways, flexRules: options.flexRules, waitBans: options.waitBans, departure: options.departure },
       summary: {
@@ -908,7 +1087,7 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
         <div className={`rr-stack flex-1 space-y-4 overflow-y-auto px-4 pb-6 pt-5 ${panelOpen ? "" : "hidden md:block"}`}>
           {routes.length > 0 && stage?.step !== "costs" && (
             <nav aria-label="Ugrás a panel részeihez" className="sticky -top-5 z-20 -mx-4 -mt-5 flex gap-1 border-b-2 border-black bg-white px-4 py-2 dark:bg-slate-900">
-              {([["rr-top", "Útvonal"], ["rr-settings", "Beállítás"], ["rr-results", "Eredmény"], ["rr-roadside", "Út mentén"]] as const).map(([id, label]) => (
+              {([["rr-top", "Útvonal"], ["rr-settings", "Beállítás"], ["rr-results", "Eredmény"], ["rr-fuel", "Tankolás"], ["rr-roadside", "Út mentén"]] as const).map(([id, label]) => (
                 <button key={id} type="button" onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })}
                   className="flex-1 border-2 border-black/15 bg-white px-1 py-1.5 text-[11px] font-extrabold uppercase tracking-[0.06em] text-black/70 transition hover:border-black hover:bg-black hover:text-[#00ff9d]">
                   {label}
@@ -926,7 +1105,7 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
                 return (
                   <WaypointInput
                     key={`${i}-${waypoints.length}`}
-                    badge={w?.ferry ? (w.label.startsWith("🚆") ? "🚆" : "⛴") : first ? "A" : last ? "B" : w?.via ? "↝" : String(i)}
+                    badge={w?.ferry ? (w.label.startsWith("🚆") ? "🚆" : "⛴") : first ? "A" : last ? "B" : w?.fuel ? "⛽" : w?.via ? "↝" : String(i)}
                     badgeClass={w?.ferry ? "bg-teal-600" : first ? "bg-emerald-500" : last ? "bg-rose-500" : "bg-slate-500"}
                     placeholder={first ? "Indulás (város, cím…)" : last ? "Érkezés" : w?.via ? "Áthaladási pont" : "Köztes pont"}
                     value={w}
@@ -950,11 +1129,12 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
                 <Ico name="swap" className="h-4 w-4 rotate-0" /> Megfordít
               </button>
             </div>
+            {toSweden && <SwedenPicker value={swedenNow} onChange={pickSweden} preset={swedenPreset} onPreset={setSwedenPreset} overrides={options.ferryOverrides} vehicle={vehicle} />}
             {recent.length > 0 && (
               <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
                 <span className="font-mono text-[10px] font-bold uppercase tracking-[0.15em] text-black/40">Legutóbbi</span>
                 {recent.map((r) => (
-                  <button key={r.label} className="chip" onClick={() => setWaypoints(r.waypoints)}>{r.label}</button>
+                  <button key={r.label} className="chip" onClick={() => { setSwedenPicked(!!swedenFerryOf(r.waypoints)); setWaypoints(r.waypoints); }}>{r.label}</button>
                 ))}
               </div>
             )}
@@ -1198,6 +1378,9 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
               <Num label="Gumi, szerviz, kopás" unit="€/km" value={costs.vehicleKm} step={0.01} onChange={(e) => setCosts({ ...costs, vehicleKm: parseFloat(e.target.value) || 0 })} />
               <Num label="Amortizáció, biztosítás" unit="€/nap" value={costs.vehicleDaily} step={5} onChange={(e) => setCosts({ ...costs, vehicleDaily: parseFloat(e.target.value) || 0 })} />
             </div>
+            {useFuelCost && best?.fuelAvgPrice !== undefined && (
+              <p className="mt-2 border-l-4 border-[#00c97b] bg-[#f4fff9] p-2 text-[11.5px] leading-snug text-black/70">Ennél a fuvarnál a saját kutak áraival számolunk (átlag {best.fuelAvgPrice.toFixed(2).replace(".", ",")} €/l). A fenti gázolajár az első tankolásig és az idegen kutaknál érvényes.</p>
+            )}
             <p className="mt-2 text-[11px] leading-snug text-slate-500">
               Amortizáció / nap ≈ (vételár − maradványérték) ÷ (évek × ~240 munkanap), plusz lízing, biztosítás, gépjárműadó. Pl. 110 000 € − 35 000 € 5 év alatt ≈ 63 €/nap + biztosítás.
               A napi tételek az út naptári napjaival szorzódnak; a sofőr óradíja a vezetési + szünet + beszállási időre vonatkozik.
@@ -1211,11 +1394,17 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
               </button>
 <span id="rr-results" className="block scroll-mt-16" />
                             <Results routes={routes} selected={selected} onSelect={setSelected} costs={costs} onAddStop={sOnAddStop} onRemoveStop={sOnRemoveStop} onResetStops={sOnResetStops} edited={!!plans[selected]} onSnapParking={sOnSnapParking} parkStatus={parkStatus} waypoints={routeWps} departure={options.departure} activeSection={hlSection} onSectionHover={setHlSection} onSectionFocus={sOnSectionFocus} />
+              <span id="rr-fuel" className="block scroll-mt-16" />
+              {best && (
+                <FuelPlanCard prefs={fuelPrefs} onPrefs={onFuelPrefs} plan={fuelPlan} roadKm={best.roadKm} level={poiSet.level} onLevel={onFuelLevel} basePrice={costs.fuelPrice}
+                  loading={!poiSettled} off={fuelOff} onOff={onFuelOff} inRoute={fuelInRoute} edited={fuelPins.length + fuelBans.length + Object.keys(fuelPrices).length > 0} onReset={onFuelReset}
+                  onSwap={onFuelSwap} onSkip={onFuelSkip} onInsert={onFuelInsert} onRemove={onFuelRemove} onPrice={onFuelPrice} onSave={onFuelSave} onFocus={onPoiFocus} error={fuelError} />
+              )}
               <span id="rr-roadside" className="block scroll-mt-16" />
               {routes[selected] && (
                 <Roadside route={routes[selected]} consumption={vehicle.consumption} weight={vehicle.weight} settings={poiSet} onSettings={onPoiSettings} data={poiData} status={poi.key === geom ? poi.status : "idle"}
                   wx={wxData} wxStatus={wx.key === wxKey ? wx.status : "loading"}
-                  elev={elevData} elevStatus={elev.key === geom ? elev.status : "loading"} onFocus={onPoiFocus} onHoverPoint={setHoverPt} onAddStop={sOnPoiStop} />
+                  elev={elevData} elevStatus={elev.key === geom ? elev.status : "loading"} onFocus={onPoiFocus} onHoverPoint={setHoverPt} onAddStop={sOnPoiStop} refuels={fuelPlan?.stops.map((x) => x.station) ?? []} favIds={favIds} onFav={onFuelSave} />
               )}
             </>
           )}
@@ -1349,6 +1538,8 @@ export default function Planner({ initialSaved, initialTrip }: { initialSaved: S
           pois={mapPois}
           hoverPoint={hoverPt}
           onPoiStop={sOnPoiStop}
+          favs={mapFavs}
+          onPoiFav={onFuelSave}
         />
         {best && !loading && !flyover && (
           <button onClick={() => setFlyover(true)} className="absolute bottom-12 left-3 z-10 flex items-center gap-2.5 border-2 border-black bg-[#00ff9d] px-4 py-3 text-[12.5px] font-extrabold uppercase tracking-[0.14em] text-black shadow-[5px_5px_0_0_#000] transition-all hover:translate-x-[5px] hover:translate-y-[5px] hover:shadow-none active:scale-95">

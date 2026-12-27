@@ -466,6 +466,9 @@ async function analyse(parts: Part[], req: RouteRequest, id: number, unavoidable
 
   // --- kompok / vasúti járatok ---
   const ferries: FerryLeg[] = [];
+  // a kikötői pont a kompvonal végére is illeszkedhet: a kiválasztott járathoz csatlakozó pár száz méternyi „komp”
+  // a járat része, nem külön átkelés (különben kétszer számolnánk beszállást)
+  const stub = (x: { i0: number; i1: number; km: number }) => x.km < 3 && chosen.some((c) => Math.abs(cumG[x.i1] - cumG[c.i0]) < 3 || Math.abs(cumG[x.i0] - cumG[c.i1]) < 3);
   const legOf = (line: FerryLine | null, reverse: boolean, i0: number, i1: number, km: number): FerryLeg => {
     const ov = line ? o.ferryOverrides?.[line.id] : undefined;
     const dep = line ? (reverse ? line.b : line.a) : null;
@@ -487,6 +490,7 @@ async function analyse(parts: Part[], req: RouteRequest, id: number, unavoidable
   };
   for (const x of chosen) ferries.push(legOf(x.line, x.reverse, x.i0, x.i1, edges.find((e) => e.ferry && e.i0 === x.i0)?.km ?? 0));
   for (const x of autoFerries) {
+    if (stub(x)) continue;
     const m = matchFerry(fullCoords[x.i0], fullCoords[x.i1]);
     ferries.push(legOf(m?.line ?? null, m?.reverse ?? false, x.i0, x.i1, x.km));
   }

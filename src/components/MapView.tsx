@@ -10,7 +10,9 @@ import { sliceFraction } from "@/lib/sections";
 import { circleRing } from "@/lib/zones";
 import Flyover from "./Flyover";
 import type { FlyData } from "@/lib/flydata";
-import { brandStyle, fuelTags, PARK_NAMES, type CamPoi, type FuelPoi, type ParkPoi } from "@/lib/pois";
+import { poiImage } from "./poi-icons";
+import { fuelTags, PARK_NAMES, type CamPoi, type FuelPoi, type ParkPoi } from "@/lib/pois";
+import type { FuelFav } from "@/lib/fuelprefs";
 import { etaAt } from "@/lib/eta";
 import { dt, flag } from "@/lib/format";
 import { wxIcon, wxWarnings, type WxStop } from "@/lib/weather";
@@ -67,72 +69,9 @@ interface Props {
   hoverPoint?: LngLat | null;
   /** benzinkút felvétele megállóként */
   onPoiStop?: (p: FuelPoi) => void;
-}
-
-/** térképikon rajzolása: benzinkút = márkaszínű tábla a rövidítéssel, traffipax = sebességkorlátozó tábla */
-function poiImage(id: string): ImageData | null {
-  const [kind, a, b] = id.split(":");
-  const c = document.createElement("canvas");
-  const R = 2;
-  if (kind === "fuel") {
-    const st = brandStyle(a ?? "");
-    const w = 46 * R, h = 26 * R;
-    c.width = w; c.height = h + 6 * R;
-    const g = c.getContext("2d")!;
-    g.fillStyle = "#000";
-    g.fillRect(3 * R, 3 * R, w - 3 * R, h - 3 * R);
-    g.fillStyle = st.bg;
-    g.fillRect(0, 0, w - 3 * R, h - 3 * R);
-    g.lineWidth = 2 * R; g.strokeStyle = "#000";
-    g.strokeRect(R, R, w - 5 * R, h - 5 * R);
-    g.fillStyle = st.fg;
-    g.font = `900 ${st.code.length > 2 ? 11 * R : 13 * R}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-    g.textAlign = "center"; g.textBaseline = "middle";
-    g.fillText(st.code, (w - 3 * R) / 2, (h - 3 * R) / 2 + R * 0.5);
-    return g.getImageData(0, 0, c.width, c.height);
-  }
-  if (kind === "park") {
-    const d = 24 * R;
-    c.width = d + 3 * R; c.height = d + 3 * R;
-    const g = c.getContext("2d")!;
-    g.fillStyle = "#000"; g.fillRect(3 * R, 3 * R, d, d);
-    g.fillStyle = a === "rest" ? "#16a34a" : a === "services" ? "#ea580c" : "#1d4ed8"; g.fillRect(0, 0, d, d);
-    g.lineWidth = 2 * R; g.strokeStyle = "#000"; g.strokeRect(R, R, d - 2 * R, d - 2 * R);
-    g.fillStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "middle";
-    g.font = `900 ${15 * R}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-    g.fillText("P", d / 2, d / 2 + R);
-    return g.getImageData(0, 0, c.width, c.height);
-  }
-  if (kind === "wx") {
-    // időjárás-címke: ikon + hőmérséklet; figyelmeztetésnél piros keret
-    const w = 62 * R, h = 28 * R;
-    c.width = w + 3 * R; c.height = h + 3 * R;
-    const g = c.getContext("2d")!;
-    const warn = id.endsWith(":1");
-    g.fillStyle = "#000"; g.fillRect(3 * R, 3 * R, w, h);
-    g.fillStyle = warn ? "#fef2f2" : "#fff"; g.fillRect(0, 0, w, h);
-    g.lineWidth = 2 * R; g.strokeStyle = warn ? "#dc2626" : "#000"; g.strokeRect(R, R, w - 2 * R, h - 2 * R);
-    g.textBaseline = "middle";
-    g.font = `${15 * R}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
-    g.textAlign = "center"; g.fillText(a ?? "", 15 * R, h / 2 + R);
-    g.fillStyle = "#000"; g.font = `900 ${12.5 * R}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-    g.fillText(`${b}°`, 42 * R, h / 2 + R);
-    return g.getImageData(0, 0, c.width, c.height);
-  }
-  if (kind === "cam") {
-    const d = 30 * R;
-    c.width = d; c.height = d;
-    const g = c.getContext("2d")!;
-    g.beginPath(); g.arc(d / 2, d / 2, d / 2 - R, 0, Math.PI * 2); g.fillStyle = "#fff"; g.fill();
-    g.lineWidth = 4.5 * R; g.strokeStyle = b === "1" ? "#7c3aed" : "#dc2626"; g.stroke();
-    g.beginPath(); g.arc(d / 2, d / 2, d / 2 - R * 0.6, 0, Math.PI * 2); g.lineWidth = R; g.strokeStyle = "#000"; g.stroke();
-    g.fillStyle = "#000"; g.textAlign = "center"; g.textBaseline = "middle";
-    const v = a && a !== "0" ? a : "";
-    g.font = `900 ${v.length > 2 ? 10 * R : v ? 12 * R : 11 * R}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-    g.fillText(v || "TP", d / 2, d / 2 + R * 0.5);
-    return g.getImageData(0, 0, c.width, c.height);
-  }
-  return null;
+  /** a mentett saját kutak (az útvonal mentén lévőknek km-e és távolsága is van) */
+  favs?: (FuelFav & { km?: number; d?: number; side?: "l" | "r" })[];
+  onPoiFav?: (p: FuelPoi) => void;
 }
 
 const EMPTY: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
@@ -167,10 +106,11 @@ export default function MapView({
   waypoints, routes, selected, vehicle, showRestrictions, showParking, onContext, pickMode, onPick, onSelectRoute, onStopMove, onStopDrop, onWaypointDrag, onRouteDrag, onWaypointRemove, keepView,
   zoneCountries, zoneAreas, drawMode, circleKm, onDrawDone, onDrawCancel, onRoutePreview,
   crossings = [], crossStatus, focus, onPickCancel, highlightSection = null, zoomSection = null, flyData = null, onFlyoverClose,
-  pois = null, hoverPoint = null, onPoiStop,
+  pois = null, hoverPoint = null, onPoiStop, favs, onPoiFav,
 }: Props) {
   const poiStopRef = useRef(onPoiStop);
-  useEffect(() => { poiStopRef.current = onPoiStop; });
+  const poiFavRef = useRef(onPoiFav);
+  useEffect(() => { poiStopRef.current = onPoiStop; poiFavRef.current = onPoiFav; });
   const crossMarkers = useRef<Marker[]>([]);
   const drawRef = useRef({ drawMode, circleKm, onDrawDone, onDrawCancel });
   const previewRef = useRef(onRoutePreview);
@@ -324,7 +264,7 @@ export default function MapView({
     map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
     map.on("load", () => {
       map.addSource("main", { type: "geojson", data: EMPTY, lineMetrics: true });
-      for (const id of ["zones", "alt", "toll", "ferry", "hl", "restr", "park", "near", "ring", "drag", "handle", "draw", "poi-fuel", "poi-cam", "poi-park", "poi-wx", "hover"]) map.addSource(id, { type: "geojson", data: EMPTY });
+      for (const id of ["zones", "alt", "toll", "ferry", "hl", "restr", "park", "near", "ring", "drag", "handle", "draw", "poi-fuel", "poi-cam", "poi-park", "poi-wx", "poi-fav", "hover"]) map.addSource(id, { type: "geojson", data: EMPTY });
       map.addLayer({ id: "zones-fill", type: "fill", source: "zones", paint: { "fill-color": "#dc2626", "fill-opacity": 0.1 } });
       map.addLayer({ id: "zones-line", type: "line", source: "zones", paint: { "line-color": "#dc2626", "line-width": 2, "line-dasharray": [2, 1.5], "line-opacity": 0.8 } });
       map.addLayer({ id: "alt-line", type: "line", source: "alt", layout: { "line-cap": "round", "line-join": "round" },
@@ -407,27 +347,37 @@ export default function MapView({
         layout: { "icon-image": ["concat", "wx:", ["get", "icon"], ":", ["get", "temp"], ":", ["get", "warn"]], "icon-size": zoomSize(0.8, 0.9, 1), "icon-allow-overlap": true, "icon-ignore-placement": true, "icon-anchor": "bottom", "icon-offset": [0, -14] } });
       map.addLayer({ id: "poi-cam", type: "symbol", source: "poi-cam",
         layout: { "icon-image": ["concat", "cam:", ["to-string", ["get", "v"]], ":", ["to-string", ["get", "kind"]]], "icon-size": zoomSize(0.5, 0.72, 1.05), "icon-allow-overlap": true, "icon-ignore-placement": true } });
+      map.addLayer({ id: "poi-fav", type: "symbol", source: "poi-fav",
+        layout: { "icon-image": ["concat", "fav:", ["get", "brand"]], "icon-size": zoomSize(0.6, 0.8, 1.05), "icon-allow-overlap": true, "icon-ignore-placement": true } });
       map.addLayer({ id: "hover-dot", type: "circle", source: "hover",
         paint: { "circle-radius": 8, "circle-color": "#00ff9d", "circle-stroke-color": "#000", "circle-stroke-width": 3 } });
       const el2 = (tag: string, css: string, text?: string) => { const n = document.createElement(tag); n.style.cssText = css; if (text) n.textContent = text; return n; };
       const tip = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 16, className: "rr-tip", maxWidth: "280px" });
       map.on("mousedown", () => tip.remove());
-      map.on("click", "poi-fuel", (e) => {
+      const fuelPopup = (e: maplibregl.MapLayerMouseEvent, own: boolean) => {
         const p = JSON.parse(String(e.features?.[0]?.properties?.json ?? "null")) as FuelPoi | null;
-        if (!p) return;
+        if (!p || e.defaultPrevented) return;
         e.preventDefault();
         const box = el2("div", "font:13px system-ui;max-width:250px");
         box.append(el2("div", "font-weight:800;font-size:14px", p.brand || p.name || "Benzinkút"));
         if (p.brand && p.name) box.append(el2("div", "color:#475569", p.name));
-        box.append(el2("div", "margin-top:4px;color:#334155", `${Math.round(p.km)}. km · ${p.side === "r" ? "jobb" : "bal"} oldal · ${p.d < 1000 ? `${p.d} m` : `${(p.d / 1000).toFixed(1)} km`} az úttól`));
+        if (own) box.append(el2("div", "margin-top:4px;display:inline-block;background:#00ff9d;padding:1px 6px;font-weight:800;font-size:11px", "★ Saját kút"));
+        if (Number.isFinite(p.km)) box.append(el2("div", "margin-top:4px;color:#334155", `${Math.round(p.km)}. km · ${p.side === "r" ? "jobb" : "bal"} oldal · ${p.d < 1000 ? `${p.d} m` : `${(p.d / 1000).toFixed(1)} km`} az úttól`));
         const tags = fuelTags(p);
         if (tags.length) box.append(el2("div", "margin-top:3px;font-weight:600", tags.join(" · ")));
         const btn = el2("button", "margin-top:8px;width:100%;border:2px solid #000;background:#00ff9d;padding:6px 8px;font-weight:800;font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;cursor:pointer", "+ Tankolási megálló az útvonalba");
         const popup = new maplibregl.Popup({ maxWidth: "270px" }).setLngLat([p.lon, p.lat]).setDOMContent(box);
         btn.addEventListener("click", () => { poiStopRef.current?.(p); popup.remove(); });
         box.append(btn);
+        if (!own) {
+          const star = el2("button", "margin-top:6px;width:100%;border:2px solid #000;background:#fff;padding:6px 8px;font-weight:800;font-size:11.5px;cursor:pointer", "★ Itt szoktam tankolni");
+          star.addEventListener("click", () => { poiFavRef.current?.(p); popup.remove(); });
+          box.append(star);
+        }
         popup.addTo(map);
-      });
+      };
+      map.on("click", "poi-fav", (e) => fuelPopup(e, true));
+      map.on("click", "poi-fuel", (e) => fuelPopup(e, false));
       map.on("click", "poi-cam", (e) => {
         const p = e.features?.[0]?.properties;
         if (!p) return;
@@ -461,7 +411,7 @@ export default function MapView({
         for (const w of wxWarnings(p)) box.append(el2("div", "margin-top:4px;font-weight:700;color:#b91c1c", `⚠ ${w}`));
         new maplibregl.Popup({ maxWidth: "280px" }).setLngLat([p.lon, p.lat]).setDOMContent(box).addTo(map);
       });
-      for (const id of ["poi-fuel", "poi-cam", "poi-park", "poi-wx"]) {
+      for (const id of ["poi-fav", "poi-fuel", "poi-cam", "poi-park", "poi-wx"]) {
         map.on("mouseenter", id, () => (map.getCanvas().style.cursor = "pointer"));
         map.on("mouseleave", id, () => (map.getCanvas().style.cursor = ""));
       }
@@ -705,6 +655,12 @@ export default function MapView({
     (map.getSource("poi-park") as GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: (pois?.parks ?? []).map((p) => pt(p.lon, p.lat, { kind: p.kind, rank: p.d + (p.kind === "truck" ? 0 : 300) + (p.side === "r" ? 0 : 60), json: JSON.stringify(p) })) });
     (map.getSource("poi-wx") as GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: (pois?.wx ?? []).map((p) => pt(p.lon, p.lat, { icon: wxIcon(p.symbol).icon, temp: String(Math.round(p.temp)), warn: wxWarnings(p).length ? "1" : "0", json: JSON.stringify(p) })) });
   }, [pois, ready]);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    // az út menti kutaknál a távolság km-ben jön: a buborék méterben várja
+    (map.getSource("poi-fav") as GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: (favs ?? []).map((s) => ({ type: "Feature", geometry: { type: "Point", coordinates: [s.lon, s.lat] }, properties: { brand: s.brand, json: JSON.stringify({ ...s, d: s.d === undefined ? undefined : Math.round(s.d * 1000) }) } })) });
+  }, [favs, ready]);
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready) return;
@@ -1130,6 +1086,7 @@ export default function MapView({
         {!!pois?.cams.some((c) => c.kind === 1) && <div><span className="mr-1.5 inline-block h-3.5 w-3.5 rounded-full border-[3px] border-violet-600 bg-white align-middle" /><span className="ml-1.5">Szakaszmérés</span></div>}
         {!!pois?.parks.length && <div><span className="mr-1.5 inline-block h-3 w-3 border border-black bg-[#1d4ed8] align-middle" /><span className="ml-2">Kamionparkoló / pihenő</span></div>}
         {!!pois?.fuel.length && <div><span className="mr-1.5 inline-block h-3 w-5 border border-black bg-[#e2001a] align-middle" />Benzinkút (márka)</div>}
+        {!!favs?.length && <div><span className="mr-1.5 inline-block h-3 w-5 border border-black bg-[#00ff9d] align-middle" />Saját kút</div>}
         <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">Az útvonal megfogható és húzható</div>
       </div>
     </div>

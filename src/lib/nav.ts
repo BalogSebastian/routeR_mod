@@ -10,6 +10,7 @@ export const NAV_ICONS = {
   users: "M17 20v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M10 11a4 4 0 100-8 4 4 0 000 8zM21 20v-1a4 4 0 00-3-3.9M16 3.1a4 4 0 010 7.8",
   quote: "M14 3H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V9l-6-6zM14 3v6h6M15 12.6a3 3 0 100 4.8M9 14h4.5M9 16h4.5",
   places: "M12 21s-7-6.2-7-12a7 7 0 1114 0c0 5.8-7 12-7 12zM12 11.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z",
+  fuel: "M4 21V5a2 2 0 012-2h6a2 2 0 012 2v16M2.5 21h13M7 7h4v4H7zM14 11h1.5a2 2 0 012 2v3.5a1.7 1.7 0 003.4 0V9l-3.4-3.4",
   reports: "M4 20V11M10 20V4M16 20v-7M21 20H3",
   driving: "M12 22a10 10 0 100-20 10 10 0 000 20zM12 6.5V12l3.5 2",
   loading: "M3 7l9-4 9 4-9 4-9-4zM3 7v10l9 4 9-4V7M12 11v10",
@@ -23,6 +24,7 @@ export type NavItem = { href: string; label: string; icon: string; badge?: "pend
 export const TOOLS: (NavItem & { desc: string })[] = [
   { href: "/app/quote", label: "Árajánlat", icon: NAV_ICONS.quote, desc: "Mentett fuvarból PDF-ajánlat árréssel, ÁFA-val" },
   { href: "/app/places", label: "Helyeim", icon: NAV_ICONS.places, desc: "Ügyfelek, rakodóhelyek nyitvatartással" },
+  { href: "/app/fuel", label: "Tankolás", icon: NAV_ICONS.fuel, desc: "Hol szoktál tankolni: a terv ezekkel számol" },
   { href: "/app/reports", label: "Kimutatás", icon: NAV_ICONS.reports, desc: "Költség járművenként, Excel-export" },
   { href: "/app/driving", label: "Vezetési idő", icon: NAV_ICONS.driving, desc: "Mennyit vezethet még, mikor ér oda" },
   { href: "/app/loading", label: "Rakodás", icon: NAV_ICONS.loading, desc: "Raklap-elrendezés, rakméter, tömeg" },

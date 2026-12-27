@@ -3,7 +3,7 @@ import { getDb } from "@/lib/server/models";
 
 const MAX_BYTES = 400_000;
 /** a tervező mentett beállításai (jármű, költségek, flotta, No-Go zónák, átkelők…) */
-const KEYS = ["vehicle", "costs", "fleet", "defaultFleet", "noGo", "ferryOverrides", "flexRules", "waitBans", "crossings", "crossingsOff", "chDefault"];
+const KEYS = ["vehicle", "costs", "fleet", "defaultFleet", "noGo", "ferryOverrides", "flexRules", "waitBans", "crossings", "crossingsOff", "chDefault", "swedenFerry"];
 
 export async function GET() {
   try {

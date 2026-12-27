@@ -118,3 +118,36 @@ export function poisAlong(line: [number, number][], fuelKm: number, camKm: numbe
   }
   return { fuel, cams: merged, parks, built: D.built };
 }
+
+export interface StationQuery { w: number; s: number; e: number; n: number; zoom: number; brands: string[]; mask: number }
+/** a térképnézetben lévő kutak: ha kevés van, egyenként; ha sok, rácsba összevonva (darabszám) */
+export function stationsIn(q: StationQuery, max = 600): { points: Omit<FuelPoi, "km" | "d" | "side">[]; clusters: [number, number, number][]; total: number } {
+  const want = q.brands.length ? new Set(q.brands.map((b) => D.brands.indexOf(b))) : null;
+  const cell = (62 * 360) / (512 * 2 ** q.zoom);
+  const hits: FuelRow[] = [];
+  const cl = new Map<string, [number, number, number]>();
+  let total = 0;
+  const visit = (r: FuelRow) => {
+    if (r[0] < q.s || r[0] > q.n || r[1] < q.w || r[1] > q.e) return;
+    if (want && !want.has(r[2])) return;
+    if ((r[3] & q.mask) !== q.mask) return;
+    total++;
+    if (hits.length < max) hits.push(r);
+    const k = `${Math.floor(r[0] / (cell * 0.65))}:${Math.floor(r[1] / cell)}`;
+    const c = cl.get(k);
+    if (c) { c[0] += r[0]; c[1] += r[1]; c[2]++; } else cl.set(k, [r[0], r[1], 1]);
+  };
+  const y0 = Math.floor(q.s / CELL), y1 = Math.floor(q.n / CELL), x0 = Math.floor(q.w / CELL), x1 = Math.floor(q.e / CELL);
+  if ((y1 - y0 + 1) * (x1 - x0 + 1) < fuelGrid.size) {
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) fuelGrid.get(`${y}:${x}`)?.forEach(visit);
+  } else D.fuel.forEach(visit);
+  if (total > max) return { points: [], clusters: [...cl.values()].map(([a, b, n]) => [a / n, b / n, n]), total };
+  return { total, clusters: [], points: hits.map((r) => ({ lat: r[0], lon: r[1], brand: r[2] >= 0 ? D.brands[r[2]] : "", name: r[4], flags: r[3], cc: countryAt([r[1], r[0]]) ?? "" })) };
+}
+
+/** a kútláncok az állomásaik számával (a legnagyobbtól) */
+export const brandList: [string, number][] = (() => {
+  const n = new Array<number>(D.brands.length).fill(0);
+  for (const r of D.fuel) if (r[2] >= 0) n[r[2]]++;
+  return D.brands.map((b, i) => [b, n[i]] as [string, number]).sort((a, b) => b[1] - a[1]);
+})();
