@@ -7,6 +7,7 @@ import { Logo, Wordmark } from "@/components/Brand";
 import type { SidebarData } from "@/lib/app-data";
 import FeedbackDialog, { openFeedback } from "./FeedbackDialog";
 import LogoutButton from "./LogoutButton";
+import QuickSearch, { openQuickSearch } from "./QuickSearch";
 import RouteNet from "./RouteNet";
 import { SideLive, useSidebarData } from "./SideWidgets";
 import WelcomeLetter, { openWelcomeLetter } from "./WelcomeLetter";
@@ -107,6 +108,7 @@ export default function AppShell({ user, children }: { user: ShellUser; children
     <div className="min-h-dvh bg-[#f4f4f1] md:flex">
       <WelcomeLetter name={user.name} email={user.email} />
       <FeedbackDialog email={user.email} />
+      <QuickSearch pages={[...items, ...TOOLS, SETTINGS]} />
       <aside className="app-side no-scrollbar relative hidden w-[264px] shrink-0 flex-col overflow-y-auto overflow-x-hidden px-4 py-6 text-white md:sticky md:top-0 md:flex md:h-dvh">
         <RouteNet id="side" dim={0.35} />
         <Link href="/app" className="relative z-10 flex items-center gap-2.5 px-2">
@@ -116,7 +118,12 @@ export default function AppShell({ user, children }: { user: ShellUser; children
             <span className="whitespace-nowrap text-[9px] font-semibold uppercase tracking-[0.18em] text-white/40">by tesotter</span>
           </span>
         </Link>
-        <div className="relative z-10 mt-9 mb-3 px-3 font-mono text-[10px] font-bold uppercase tracking-[0.3em] text-white/30">Menü</div>
+        <button type="button" onClick={openQuickSearch} className="group relative z-10 mt-6 flex w-full items-center gap-2.5 border border-white/15 bg-black/40 px-3 py-2.5 text-left text-[12.5px] text-white/55 backdrop-blur transition hover:border-[#00ff9d] hover:text-white">
+          <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 transition group-hover:text-[#00ff9d]" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+          <span className="flex-1">Keresés…</span>
+          <kbd className="border border-white/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white/50">Ctrl K</kbd>
+        </button>
+        <div className="relative z-10 mt-6 mb-3 px-3 font-mono text-[10px] font-bold uppercase tracking-[0.3em] text-white/30">Menü</div>
         <nav className="relative z-10 space-y-0.5">
           {items.map((n) => <SideLink key={n.href} n={n} active={active(n.href)} data={data} />)}
         </nav>
@@ -164,6 +171,9 @@ export default function AppShell({ user, children }: { user: ShellUser; children
         <header className="sticky top-0 z-20 flex items-center justify-between border-b-2 border-black bg-white/95 px-4 py-3 backdrop-blur md:hidden">
           <Link href="/app" className="flex items-center gap-2"><Logo className="h-8 w-8" /><Wordmark /></Link>
           <span className="flex items-center gap-3">
+            <button onClick={openQuickSearch} aria-label="Keresés" className="flex h-8 w-8 items-center justify-center border-2 border-black">
+              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+            </button>
             <button onClick={openFeedback} aria-label="Írj nekünk" className="flex h-8 w-8 items-center justify-center border-2 border-black text-[14px] font-bold">?</button>
             <button onClick={openWelcomeLetter} aria-label="Köszönőlevél megnyitása" className="flex h-8 w-8 items-center justify-center bg-[#00ff9d] text-[15px] shadow-[3px_3px_0_0_#000]">✉</button>
           </span>

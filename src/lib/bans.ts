@@ -250,5 +250,19 @@ export function upcomingBans(nowCet: number, days = 7, weight = 40, all = false)
     .filter((x) => all || x.cc !== "CH" || x.end - x.start > 10 * 3600_000 || ch++ < 1);
 }
 
+/**
+ * A következő `days` nap munkaszüneti napjai, naponként csoportosítva (csak azok az országok, amelyeknek az
+ * ünnepnaptárát ismerjük: lásd HOLIDAYS). A hétvégére eső ünnepek is szerepelnek.
+ */
+export function upcomingHolidays(nowCet: number, days = 21): { day: number; ccs: string[] }[] {
+  const d0 = Math.floor(nowCet / DAY_MS) * DAY_MS;
+  const out: { day: number; ccs: string[] }[] = [];
+  for (let day = d0; day < d0 + days * DAY_MS; day += DAY_MS) {
+    const ccs = Object.keys(HOLIDAYS).filter((cc) => isHoliday(cc, day));
+    if (ccs.length) out.push({ day, ccs });
+  }
+  return out;
+}
+
 /** az ország szabályának szöveges leírása */
 export const banText = (cc: string) => BANS[cc]?.text ?? "";
