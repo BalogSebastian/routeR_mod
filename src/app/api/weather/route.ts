@@ -50,6 +50,7 @@ export async function POST(req: Request) {
         lat: p.lat, lon: p.lon, time: best.time,
         temp: Math.round((d.air_temperature ?? 0) * 10) / 10,
         wind: Math.round((d.wind_speed ?? 0) * 10) / 10,
+        ...(typeof d.wind_from_direction === "number" ? { dir: Math.round(d.wind_from_direction) } : {}),
         gust: typeof d.wind_speed_of_gust === "number" ? Math.round(d.wind_speed_of_gust * 10) / 10 : null,
         precip: Math.round(((slot?.details?.precipitation_amount ?? 0) / hours) * 10) / 10,
         symbol: slot?.summary?.symbol_code ?? "",

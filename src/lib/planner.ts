@@ -42,6 +42,8 @@ interface EdgeLike {
   /** OSM út-azonosító és beépítettség (a korlátozás-figyelmeztetésekhez) */
   wayId?: number;
   density?: number;
+  /** alagút vagy híd: itt az út nem a terep magasságán megy */
+  level?: boolean;
 }
 
 /** Közel egymás melletti pontok ritkítása a térképes megjelenítéshez (~12 m). */
@@ -205,7 +207,7 @@ async function legEdges(
         const cc = ai !== undefined ? admins[ai]?.country_code : undefined;
         const ferry = e.use === "ferry" || e.use === "rail-ferry";
         edges.push({
-          ferry, km: e.length * k, toll: !!e.toll, roadClass: e.road_class, use: e.use, speed: e.speed, limit: typeof e.speed_limit === "number" ? e.speed_limit : undefined, wayId: e.way_id, density: e.density, name: refName(e.names), names: e.names, cc: cc || undefined,
+          ferry, km: e.length * k, toll: !!e.toll, roadClass: e.road_class, use: e.use, speed: e.speed, limit: typeof e.speed_limit === "number" ? e.speed_limit : undefined, wayId: e.way_id, density: e.density, level: !!(e.tunnel || e.bridge), name: refName(e.names), names: e.names, cc: cc || undefined,
           a: sh[e.begin_shape_index], b: sh[e.end_shape_index],
           i0: at(e.begin_shape_index), i1: at(e.end_shape_index),
         });
@@ -514,6 +516,19 @@ async function analyse(parts: Part[], req: RouteRequest, id: number, unavoidable
   if (profile[profile.length - 1][0] < 1) profile.push([1, hAcc]);
   const drivingMin = hAcc * 60;
 
+  // --- alagutak, hidak (≥ 150 m, a szomszédosak összevonva): a magasságprofil itt a két végpont közötti egyenes ---
+  const structures: [number, number][] = [];
+  if (!quick) {
+    const gapF = 0.08 / (geoKm || 1), minF = 0.15 / (geoKm || 1);
+    const runs: [number, number][] = [];
+    for (const e of edges) {
+      if (!e.level || e.ferry) continue;
+      const a = fAt(e.i0), b = fAt(e.i1), last = runs[runs.length - 1];
+      if (last && a - last[1] <= gapF) last[1] = Math.max(last[1], b); else runs.push([a, b]);
+    }
+    for (const [a, b] of runs) if (b - a >= minF) structures.push([+a.toFixed(6), +b.toFixed(6)]);
+  }
+
   const countries: CountryLeg[] = visits.map((vis) => ({
     country: vis.country, startKm: vis.startKm, km: vis.km, tollKm: vis.tollKm, toll: vis.cost, enter: "", leave: "",
   }));
@@ -618,6 +633,7 @@ async function analyse(parts: Part[], req: RouteRequest, id: number, unavoidable
     sections: quick ? [] : buildSections(edges, ccs, tolledAt, edgeH, edgeCost, fAt, signs),
     visits: stopVisits,
     guides,
+    structures,
   };
   // alap menetrend (szünetek, pihenők, tilalmak, érkezés) – a kliens ugyanezzel számol újra
   return { route: applyPlan(base, autoPlan(base, o, v.weight), o, v.weight, c), loadAlerts };

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { FleetItem } from "@/components/Planner";
+import { defaultTare } from "@/lib/energy";
 import { VEHICLE_PRESETS } from "@/lib/presets";
 import type { EuroClass, Vehicle } from "@/lib/types";
 import { km } from "@/lib/format";
@@ -19,7 +20,7 @@ const FIELDS: { k: keyof Vehicle; l: string; unit: string; min: number; max: num
   { k: "width", l: "Szélesség", unit: "m", min: 1.5, max: 3.2, step: 0.05 },
   { k: "length", l: "Hossz", unit: "m", min: 3, max: 25.25, step: 0.25 },
   { k: "axles", l: "Tengelyek", unit: "db", min: 2, max: 9, step: 1 },
-  { k: "consumption", l: "Fogyasztás", unit: "l/100", min: 5, max: 60, step: 0.5 },
+  { k: "consumption", l: "Fogyasztás tele", unit: "l/100", min: 5, max: 60, step: 0.5 },
 ];
 
 const hu = (n: number) => n.toLocaleString("hu-HU", { maximumFractionDigits: 2 });
@@ -153,6 +154,7 @@ function Editor({ item, isNew, onClose, onSave, names }: { item: FleetItem; isNe
     if (!name.trim()) e.push("Adj nevet a járműnek (pl. rendszám vagy típus).");
     else if (names.includes(name.trim().toLowerCase())) e.push("Ilyen nevű jármű már van a flottában.");
     for (const f of FIELDS) { const x = v[f.k] as number; if (!Number.isFinite(x) || x < f.min || x > f.max) e.push(`${f.l}: ${f.min}–${f.max} ${f.unit} között.`); }
+    if (v.tare && v.tare >= v.weight) e.push("Az üres tömegnek kisebbnek kell lennie az össztömegnél.");
     if (v.axleLoad > v.weight) e.push("A tengelyterhelés nem lehet nagyobb az össztömegnél.");
     return e;
   }, [name, v, names]);
@@ -197,6 +199,15 @@ function Editor({ item, isNew, onClose, onSave, names }: { item: FleetItem; isNe
                 </span>
               </label>
             ))}
+            <label className="block">
+              <span className="label-xs">Üres tömeg</span>
+              <span className="flex items-baseline gap-1.5 border-b-2 border-black/15 focus-within:border-black">
+                <input type="number" inputMode="decimal" min={0.5} max={v.weight || 60} step={0.1} value={v.tare ?? ""} placeholder={Number.isFinite(v.weight) ? hu(defaultTare(v.weight)) : ""}
+                  onChange={(e) => { const t = Number(e.target.value); setV((o) => ({ ...o, tare: t > 0 ? t : undefined })); setPreset(""); }}
+                  className="w-full min-w-0 bg-transparent py-2.5 text-[18px] font-bold tabular-nums text-black outline-none" />
+                <span className="font-mono text-[11px] font-bold text-black/40">t</span>
+              </span>
+            </label>
             <label className="block">
               <span className="label-xs">EURO-osztály</span>
               <select value={v.euro} onChange={(e) => set("euro", e.target.value as EuroClass)} className="w-full cursor-pointer border-b-2 border-black/15 bg-transparent py-3 text-[15px] font-bold text-black outline-none focus:border-black">

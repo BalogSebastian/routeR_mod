@@ -11,6 +11,8 @@ export interface WxPoint {
   temp: number;
   /** szél, m/s */
   wind: number;
+  /** szélirány: ahonnan fúj (fok, 0 = észak) */
+  dir?: number;
   /** széllökés, m/s (ha van adat) */
   gust: number | null;
   /** csapadék mm / óra */

@@ -61,6 +61,7 @@ export interface VEdge {
   use?: string;
   names?: string[];
   tunnel?: boolean;
+  bridge?: boolean;
   /** OSM út-azonosító (a korlátozások lekérdezéséhez) */
   way_id?: number;
   /** beépítettség 0..15 (a városi szakaszok felismeréséhez) */
@@ -1069,6 +1070,7 @@ export async function traceEdges(
         "edge.speed",
         "edge.speed_limit",
         "edge.tunnel",
+        "edge.bridge",
         "edge.way_id",
         "edge.density",
         "edge.begin_shape_index",

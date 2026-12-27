@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useState } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { COUNTRY_NAMES } from "@/lib/country-names";
 import { dt, dur, eur, eur2, flag, huf, km } from "@/lib/format";
 import type { CostInputs, RouteResult, Waypoint } from "@/lib/types";
@@ -24,6 +24,8 @@ interface Props {
   activeSection: number | null;
   onSectionHover: (i: number | null) => void;
   onSectionFocus: (i: number) => void;
+  /** a költségek alá kerülő kártyák (gázolaj, nyereség, indulás) */
+  extra?: ReactNode;
 }
 
 function download(name: string, text: string, type: string) {
@@ -47,6 +49,7 @@ function csv(r: RouteResult, c: CostInputs) {
     ["Díjköteles km", r.tollKm.toFixed(1), ""],
     ["Útdíj (nettó)", r.tollTotalEur, r.tollTotalEur * c.eurHuf],
     ["Komp / vasút", r.ferryTotalEur, r.ferryTotalEur * c.eurHuf],
+    ["Gázolaj (liter)", r.fuelLiters.toFixed(0), ""],
     ["Üzemanyag", r.fuelCostEur, r.fuelCostEur * c.eurHuf],
     ["Sofőr", r.driverCostEur, r.driverCostEur * c.eurHuf],
     ["Jármű (km-költség)", r.vehicleCostEur, r.vehicleCostEur * c.eurHuf],
@@ -75,10 +78,8 @@ const ALERT_TONE: Record<string, string> = {
   info: "border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300",
 };
 
-function Results({ routes, selected, onSelect, costs, onAddStop, onRemoveStop, onResetStops, edited, onSnapParking, parkStatus, waypoints, departure, activeSection, onSectionHover, onSectionFocus }: Props) {
+function Results({ routes, selected, onSelect, costs, onAddStop, onRemoveStop, onResetStops, edited, onSnapParking, parkStatus, waypoints, departure, activeSection, onSectionHover, onSectionFocus, extra }: Props) {
   const [showSteps, setShowSteps] = useState(false);
-  const [margin, setMargin] = useState(15);
-  const [roundTrip, setRoundTrip] = useState(false);
   const r = routes[selected];
   if (!r) return null;
   const cheapest = Math.min(...routes.map((x) => x.totalEur));
@@ -181,32 +182,7 @@ function Results({ routes, selected, onSelect, costs, onAddStop, onRemoveStop, o
 
       <RouteTimeline route={r} onHover={onSectionHover} onFocus={onSectionFocus} active={activeSection} />
 
-      <section className="card">
-        <h3 className="h3">Ajánlati ár számítás</h3>
-        {(() => {
-          const base = r.totalEur * (roundTrip ? 2 : 1);
-          const price = base * (1 + margin / 100);
-          const dist = r.distanceKm * (roundTrip ? 2 : 1);
-          return (
-            <>
-              <div className="flex items-center gap-3 text-sm">
-                <label className="flex items-center gap-2">Árrés
-                  <input type="number" min={0} max={200} value={margin} onChange={(e) => setMargin(parseFloat(e.target.value) || 0)} className="field w-16" /> %
-                </label>
-                <label className="flex items-center gap-2"><input type="checkbox" checked={roundTrip} onChange={(e) => setRoundTrip(e.target.checked)} />Üres visszaút (×2, becslés)</label>
-              </div>
-              <div className="mt-3 flex items-baseline justify-between">
-                <span className="text-sm text-slate-500">Javasolt nettó fuvardíj</span>
-                <span className="text-2xl font-bold">{eur(price)}</span>
-              </div>
-              <div className="flex justify-between text-xs text-slate-500">
-                <span>{huf(price * costs.eurHuf)}</span>
-                <span>{eur2(price / Math.max(dist, 1))} / km · önköltség {eur(base)}</span>
-              </div>
-            </>
-          );
-        })()}
-      </section>
+      {extra}
 
       {r.warnings.length > 0 && (
         <section className="space-y-2">

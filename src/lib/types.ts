@@ -63,8 +63,10 @@ export interface Vehicle {
   axles: number;
   euro: EuroClass;
   hazmat: boolean;
-  /** átlagfogyasztás l/100 km */
+  /** átlagfogyasztás l/100 km – tele szerelvénnyel, átlagos távolsági úton */
   consumption: number;
+  /** saját (üres) tömeg tonnában; ha nincs megadva, az össztömegből becsüljük (lib/energy.ts) */
+  tare?: number;
 }
 
 export interface CostInputs {
@@ -115,6 +117,11 @@ export interface RouteOptions {
   crossingsOff?: string[];
   /** a már ismert kizárt pontok (No-Go zóna) – a húzás közbeni előnézethez */
   exclude?: { lat: number; lon: number }[];
+  /** a rakomány tömege (t) – a gázolajhoz és a CO₂-höz; ha nincs megadva, tele szerelvénnyel számolunk. Az útvonalat és az útdíjat nem érinti. */
+  cargoT?: number;
+  /** a fuvarért kapott / kínált nettó díj (€) és az üres visszaút aránya (0–1) – a nyereségszámításhoz */
+  offerEur?: number;
+  emptyBack?: number;
   /** a megállók (indulás, köztes megállók, érkezés – sorrendben) megállási ideje percben */
   stopMins?: number[];
 }
@@ -316,6 +323,8 @@ export interface RouteResult {
   visits?: RouteVisit[];
   /** irányító pontok a navigációs apphoz: ahol az útvonal kerül (pl. körgyűrű), hogy a Google ne vágjon át a városon */
   guides?: LngLat[];
+  /** alagutak és hidak az útvonalon (arány 0..1): itt a terep magassága nem az úté */
+  structures?: [number, number][];
 }
 
 export type RoadClassKey = "motorway" | "trunk" | "primary" | "secondary" | "minor" | "local" | "ferry";

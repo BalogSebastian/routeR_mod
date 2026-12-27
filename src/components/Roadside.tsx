@@ -11,9 +11,7 @@ import { Ico } from "./ui";
 
 interface Props {
   route: RouteResult;
-  consumption: number;
   /** a szerelvény össztömege (t) – a domborzat miatti többletfogyasztás becsléséhez */
-  weight: number;
   settings: PoiSettings;
   onSettings: (s: PoiSettings) => void;
   data: PoiData | null;
@@ -134,7 +132,7 @@ function Profile({ p, route, cams, refuels, onHover, onFocus }: { p: ElevationPr
   );
 }
 
-function Roadside({ route, consumption, weight, settings: s, onSettings, data, status, elev, elevStatus, wx, wxStatus, onFocus, onHoverPoint, onAddStop, refuels, favIds, onFav }: Props) {
+function Roadside({ route, settings: s, onSettings, data, status, elev, elevStatus, wx, wxStatus, onFocus, onHoverPoint, onAddStop, refuels, favIds, onFav }: Props) {
   const [tab, setTab] = useState<"all" | "fuel" | "cams" | "parks">("all");
   const [limit, setLimit] = useState(40);
   const [moreBrands, setMoreBrands] = useState(false);
@@ -264,17 +262,6 @@ function Roadside({ route, consumption, weight, settings: s, onSettings, data, s
             {elevStatus === "error" ? "A magasságadat most nem érhető el." : <span className="flex items-center gap-2"><span className="spinner-ink" /> Magasságprofil betöltése…</span>}
           </div>
         )}
-        {stats && stats.ascent > 300 && (() => {
-          // helyzeti energia: m·g·h; a gázolaj ~36 MJ/l, a hajtáslánc hatásfoka ~42% → ~15 MJ hasznos munka literenként.
-          // a lejtőkön a befektetett energia nagyjából 40%-a visszanyerhető (gurulás), a többi fékezésre megy el
-          const extra = Math.round(((weight * stats.ascent * 0.00981) / 15.1) * 0.6);
-          const base = (route.roadKm * consumption) / 100;
-          return extra >= 3 ? (
-            <p className="mt-1.5 text-[11.5px] leading-snug text-black/70">
-              ⛽ A {stats.ascent.toLocaleString("hu-HU")} m szintemelkedés {weight} tonnával becsülten <b>+{extra} liter</b> gázolaj (kb. +{Math.round((extra / base) * 100)}% a sík terepre számolt {Math.round(base)} literhez képest).
-            </p>
-          ) : null;
-        })()}
         {stats && stats.climbs.length > 0 && (
           <div className="mt-2 flex flex-wrap gap-1.5">
             {stats.climbs.map((c, i) => {
