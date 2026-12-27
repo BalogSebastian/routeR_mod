@@ -4,10 +4,13 @@ import { useMemo, useState } from "react";
 import { COUNTRY_NAMES } from "@/lib/country-names";
 import { eur, flag } from "@/lib/format";
 import PrintPortal, { printDoc } from "./PrintPortal";
+import { STATUS_LABEL, type TripStatus } from "@/lib/trip-status";
 
 export interface ReportTrip {
   id: string; name: string; from: string; to: string; date: string; km: number; toll: number; total: number;
   fuel?: number; driver?: number; vehicleCost?: number; ferry?: number; countries: string[]; vehicle: string;
+  /** kapott fuvardíj (nettó €), ha megadták */
+  revenue?: number; status?: TripStatus;
 }
 type Preset = "month" | "prevMonth" | "quarter" | "year" | "prevYear" | "all" | "custom";
 type Group = "vehicle" | "route" | "country";
@@ -37,8 +40,9 @@ export default function ReportView({ trips, company }: { trips: ReportTrip[]; co
 
   const list = useMemo(() => trips.filter((t) => t.date >= from && t.date <= to), [trips, from, to]);
   const tot = useMemo(() => {
-    const s = { n: list.length, km: 0, toll: 0, total: 0, fuel: 0, driver: 0, veh: 0, ferry: 0, split: 0 };
+    const s = { n: list.length, km: 0, toll: 0, total: 0, fuel: 0, driver: 0, veh: 0, ferry: 0, split: 0, rev: 0, revCost: 0, revN: 0 };
     for (const t of list) {
+      if (t.revenue !== undefined) { s.rev += t.revenue; s.revCost += t.total; s.revN += 1; }
       s.km += t.km; s.toll += t.toll; s.total += t.total;
       if (t.fuel !== undefined) { s.split += t.total; s.fuel += t.fuel; s.driver += t.driver ?? 0; s.veh += t.vehicleCost ?? 0; s.ferry += t.ferry ?? 0; }
     }
@@ -62,13 +66,13 @@ export default function ReportView({ trips, company }: { trips: ReportTrip[]; co
   }, [list, from, to, preset]);
 
   const groups = useMemo(() => {
-    const map = new Map<string, { key: string; label: string; n: number; km: number; toll: number; total: number }>();
+    const map = new Map<string, { key: string; label: string; n: number; km: number; toll: number; total: number; profit: number; revN: number }>();
     for (const t of list) {
       const keys = group === "vehicle" ? [t.vehicle] : group === "route" ? [`${t.from} → ${t.to}`] : t.countries;
       for (const k of keys) {
-        const e = map.get(k) ?? { key: k, label: group === "country" ? `${flag(k)} ${COUNTRY_NAMES[k] ?? k}` : k, n: 0, km: 0, toll: 0, total: 0 };
+        const e = map.get(k) ?? { key: k, label: group === "country" ? `${flag(k)} ${COUNTRY_NAMES[k] ?? k}` : k, n: 0, km: 0, toll: 0, total: 0, profit: 0, revN: 0 };
         e.n += 1;
-        if (group !== "country") { e.km += t.km; e.toll += t.toll; e.total += t.total; }
+        if (group !== "country") { e.km += t.km; e.toll += t.toll; e.total += t.total; if (t.revenue !== undefined) { e.profit += t.revenue - t.total; e.revN += 1; } }
         map.set(k, e);
       }
     }
@@ -79,8 +83,8 @@ export default function ReportView({ trips, company }: { trips: ReportTrip[]; co
   const sorted = useMemo(() => [...list].sort((a, b) => (sort === "date" ? b.date.localeCompare(a.date) : sort === "total" ? b.total - a.total : b.km - a.km)), [list, sort]);
 
   const exportCsv = () => {
-    const head = ["Dátum", "Fuvar", "Honnan", "Hová", "Km", "Útdíj (EUR)", "Üzemanyag (EUR)", "Sofőr (EUR)", "Jármű (EUR)", "Komp (EUR)", "Összköltség (EUR)", "EUR/km", "Jármű", "Országok"];
-    const rows = sorted.map((t) => [t.date, t.name, t.from, t.to, String(Math.round(t.km)), csvNum(t.toll), t.fuel !== undefined ? csvNum(t.fuel) : "", t.driver !== undefined ? csvNum(t.driver) : "", t.vehicleCost !== undefined ? csvNum(t.vehicleCost) : "", t.ferry !== undefined ? csvNum(t.ferry) : "", csvNum(t.total), t.km ? csvNum(t.total / t.km) : "", t.vehicle, t.countries.join(" ")]);
+    const head = ["Dátum", "Fuvar", "Honnan", "Hová", "Km", "Útdíj (EUR)", "Üzemanyag (EUR)", "Sofőr (EUR)", "Jármű (EUR)", "Komp (EUR)", "Összköltség (EUR)", "EUR/km", "Jármű", "Országok", "Fuvardíj (EUR)", "Nyereség (EUR)", "Állapot"];
+    const rows = sorted.map((t) => [t.date, t.name, t.from, t.to, String(Math.round(t.km)), csvNum(t.toll), t.fuel !== undefined ? csvNum(t.fuel) : "", t.driver !== undefined ? csvNum(t.driver) : "", t.vehicleCost !== undefined ? csvNum(t.vehicleCost) : "", t.ferry !== undefined ? csvNum(t.ferry) : "", csvNum(t.total), t.km ? csvNum(t.total / t.km) : "", t.vehicle, t.countries.join(" "), t.revenue !== undefined ? csvNum(t.revenue) : "", t.revenue !== undefined ? csvNum(t.revenue - t.total) : "", STATUS_LABEL[t.status ?? "planned"]]);
     const esc = (s: string) => (/[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
     const csv = "﻿" + [head, ...rows].map((r) => r.map(esc).join(";")).join("\r\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -97,6 +101,7 @@ export default function ReportView({ trips, company }: { trips: ReportTrip[]; co
     { k: "Átlag €/km", v: tot.km ? (tot.total / tot.km).toLocaleString("hu-HU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "–" },
     { k: "Útdíj aránya", v: tot.total ? `${Math.round((tot.toll / tot.total) * 100)}%` : "–" },
   ];
+  const profit = tot.rev - tot.revCost;
   const structure = tot.split > 0 ? [
     { k: "Üzemanyag", v: tot.fuel, c: "#000" },
     { k: "Sofőr", v: tot.driver, c: "#00c97b" },
@@ -134,6 +139,17 @@ export default function ReportView({ trips, company }: { trips: ReportTrip[]; co
           </div>
         ))}
       </section>
+
+      {tot.revN > 0 && (
+        <section className={`grid grid-cols-2 border-2 md:grid-cols-4 ${profit < 0 ? "border-red-600 bg-red-50" : "border-black bg-[#eafff5]"}`}>
+          {[["Bevétel", eur(tot.rev)], ["Ezek költsége", eur(tot.revCost)], [profit < 0 ? "Veszteség" : "Nyereség", eur(profit)], ["Árrés", tot.rev ? `${((profit / tot.rev) * 100).toFixed(1).replace(".", ",")}%` : "–"]].map(([k, v]) => (
+            <div key={k} className="p-4 md:p-5"><div className="text-[clamp(1.2rem,2.2vw,1.7rem)] font-black leading-none tabular-nums" style={{ fontFamily: "var(--font-brand)" }}>{v}</div><div className="mt-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.18em] text-black/55">{k}</div></div>
+          ))}
+          <p className="col-span-full border-t border-black/10 px-4 py-2 text-[12px] text-black/60 md:px-5">
+            {tot.revN === tot.n ? "Minden fuvarnál meg van adva a fuvardíj." : `A ${tot.n} fuvarból ${tot.revN}-nél van megadva a kapott fuvardíj; a bevétel és a nyereség csak ezekre vonatkozik.`} A fuvardíjat a tervezőben, a „Megéri ez a fuvar?” kártyán adhatod meg. Az üres visszaút nincs benne.
+          </p>
+        </section>
+      )}
 
       {list.length === 0 ? (
         <div className="border-2 border-dashed border-black/30 bg-white p-12 text-center">
@@ -192,7 +208,7 @@ export default function ReportView({ trips, company }: { trips: ReportTrip[]; co
                   {group !== "country" && <>
                     <span className="relative hidden text-right font-mono text-[12px] text-black/60 md:block">{n0(g.km)} km</span>
                     <span className="relative hidden text-right font-mono text-[12px] text-black/60 md:block">útdíj {eur(g.toll)}</span>
-                    <span className="relative hidden text-right font-black tabular-nums md:block">{eur(g.total)}</span>
+                    <span className="relative hidden text-right font-black tabular-nums md:block">{eur(g.total)}{g.revN > 0 && <span className={`block text-[11px] font-bold ${g.profit < 0 ? "text-rose-600" : "text-[#0a7d52]"}`}>{g.profit < 0 ? "−" : "+"}{eur(Math.abs(g.profit))} nyereség</span>}</span>
                   </>}
                 </li>
               ))}
@@ -205,8 +221,8 @@ export default function ReportView({ trips, company }: { trips: ReportTrip[]; co
               <span className="font-mono text-[10.5px] font-bold uppercase tracking-[0.15em] text-black/45">Rendezés</span>
               {([["date", "Dátum"], ["total", "Költség"], ["km", "Km"]] as const).map(([s, l]) => <button key={s} onClick={() => setSort(s)} className={btn(sort === s)}>{l}</button>)}
             </div>
-            <table className="w-full min-w-[720px] text-[13px]">
-              <thead><tr className="border-b border-black/15 text-left font-mono text-[10px] uppercase tracking-[0.15em] text-black/45"><th className="px-4 py-2">Dátum</th><th className="px-4 py-2">Fuvar</th><th className="px-4 py-2">Jármű</th><th className="px-4 py-2 text-right">Km</th><th className="px-4 py-2 text-right">Útdíj</th><th className="px-4 py-2 text-right">Összesen</th><th className="px-4 py-2 text-right">€/km</th></tr></thead>
+            <table className="w-full min-w-[880px] text-[13px]">
+              <thead><tr className="border-b border-black/15 text-left font-mono text-[10px] uppercase tracking-[0.15em] text-black/45"><th className="px-4 py-2">Dátum</th><th className="px-4 py-2">Fuvar</th><th className="px-4 py-2">Jármű</th><th className="px-4 py-2 text-right">Km</th><th className="px-4 py-2 text-right">Útdíj</th><th className="px-4 py-2 text-right">Összesen</th><th className="px-4 py-2 text-right">€/km</th><th className="px-4 py-2 text-right">Nyereség</th><th className="px-4 py-2">Állapot</th></tr></thead>
               <tbody>
                 {sorted.slice(0, 300).map((t) => (
                   <tr key={t.id} className="border-b border-black/[0.06] transition hover:bg-[#00ff9d]/10">
@@ -217,6 +233,8 @@ export default function ReportView({ trips, company }: { trips: ReportTrip[]; co
                     <td className="px-4 py-2.5 text-right tabular-nums">{eur(t.toll)}</td>
                     <td className="px-4 py-2.5 text-right font-bold tabular-nums">{eur(t.total)}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums text-black/60">{t.km ? (t.total / t.km).toFixed(2).replace(".", ",") : "–"}</td>
+                    <td className={`px-4 py-2.5 text-right font-bold tabular-nums ${t.revenue === undefined ? "text-black/30" : t.revenue - t.total < 0 ? "text-rose-600" : "text-[#0a7d52]"}`}>{t.revenue === undefined ? "–" : eur(t.revenue - t.total)}</td>
+                    <td className="px-4 py-2.5 font-mono text-[11px] uppercase text-black/55">{STATUS_LABEL[t.status ?? "planned"]}</td>
                   </tr>
                 ))}
               </tbody>

@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { STATUS_LABEL, type TripStatus } from "@/lib/trip-status";
 
-export interface BoardTrip { id: string; name: string; from: string; to: string; dep: string; arr: string; km: number; eur: number; vehicle: string }
+export interface BoardTrip { id: string; name: string; from: string; to: string; dep: string; arr: string; km: number; eur: number; vehicle: string; status: TripStatus }
 
 const DAY = 86400_000;
 const ms = (iso: string) => Date.parse(`${iso}:00Z`);
@@ -18,8 +19,21 @@ const hours = (x: number) => { const h = Math.round(x / 3600_000); return h >= 4
 interface Bar { t: BoardTrip; a: number; b: number; lane: number; clash: boolean }
 
 /** Heti tábla: járművenként egy sor, a fuvarok sávként; az ugyanarra a járműre eső átfedés ütközés */
-export default function BoardView({ trips, fleet, now, undated }: { trips: BoardTrip[]; fleet: string[]; now: number; undated: number }) {
+export default function BoardView({ trips: initial, fleet: fleetItems, now, undated }: { trips: BoardTrip[]; fleet: { name: string; v: unknown }[]; now: number; undated: number }) {
+  const [trips, setTrips] = useState(initial);
+  const [msg, setMsg] = useState("");
+  const fleet = useMemo(() => fleetItems.map((f) => f.name), [fleetItems]);
   const [week, setWeek] = useState(() => monday(now));
+  /** áthelyezés másik kamionra: a fuvar a jármű nevét és műszaki adatait is megkapja */
+  const move = async (t: BoardTrip, name: string) => {
+    const f = fleetItems.find((x) => x.name === name);
+    if (!f || name === t.vehicle) return;
+    setMsg("");
+    setTrips((x) => x.map((y) => (y.id === t.id ? { ...y, vehicle: name } : y)));
+    const res = await fetch(`/api/trips/${t.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ vehicleName: name, vehicle: f.v }) }).catch(() => null);
+    if (!res?.ok) { setTrips((x) => x.map((y) => (y.id === t.id ? { ...y, vehicle: t.vehicle } : y))); setMsg("Az áthelyezés nem sikerült."); }
+    else setMsg(`„${t.name}” áthelyezve: ${name}. A költség még az előző járművel számolt – nyisd meg és mentsd újra, ha a két kamion eltér.`);
+  };
   const end = week + 7 * DAY;
   const rows = useMemo(() => {
     const names = [...fleet];
@@ -94,8 +108,8 @@ export default function BoardView({ trips, fleet, now, undated }: { trips: Board
                   {thisWeek && <div aria-hidden className="absolute bottom-0 top-0 z-[2] w-0.5 bg-rose-500" style={{ left: pct(now) }} />}
                   {r.bars.map((b) => (
                     <Link key={b.t.id} href={`/planner?trip=${encodeURIComponent(b.t.id)}`}
-                      title={`${b.t.name}\n${b.t.from} → ${b.t.to}\n${full(b.a)} – ${full(b.b)} (${hours(b.b - b.a)})\n${b.t.km.toLocaleString("hu-HU")} km · ${b.t.eur.toLocaleString("hu-HU")} €${b.clash ? "\nÜTKÖZÉS: ez a jármű ekkor másik fuvaron is van" : ""}`}
-                      className={`rr-bar absolute z-[1] flex origin-left items-center overflow-hidden border-2 px-1.5 text-[11px] font-bold leading-tight transition hover:z-[3] hover:shadow-[3px_3px_0_0_#000] ${b.clash ? "border-red-700 bg-red-500 text-white" : "border-black bg-[#00ff9d] text-black"} ${b.a < week ? "border-l-0" : ""} ${b.b > end ? "border-r-0" : ""}`}
+                      title={`${b.t.name}\n${b.t.from} → ${b.t.to}\n${full(b.a)} – ${full(b.b)} (${hours(b.b - b.a)})\n${b.t.km.toLocaleString("hu-HU")} km · ${b.t.eur.toLocaleString("hu-HU")} € · ${STATUS_LABEL[b.t.status]}${b.clash ? "\nÜTKÖZÉS: ez a jármű ekkor másik fuvaron is van" : ""}`}
+                      className={`rr-bar absolute z-[1] flex origin-left items-center overflow-hidden border-2 px-1.5 text-[11px] font-bold leading-tight transition hover:z-[3] hover:shadow-[3px_3px_0_0_#000] ${b.clash ? "border-red-700 bg-red-500 text-white" : b.t.status === "done" || b.t.status === "invoiced" ? "border-black/40 bg-black/15 text-black/70" : b.t.status === "active" ? "border-black bg-black text-[#00ff9d]" : "border-black bg-[#00ff9d] text-black"} ${b.a < week ? "border-l-0" : ""} ${b.b > end ? "border-r-0" : ""}`}
                       style={{ left: pct(b.a), width: `max(14px, calc(${pct(b.b)} - ${pct(b.a)}))`, top: `${b.lane * 38 + 6}px`, height: "32px" }}>
                       <span className="truncate">{b.clash ? "⚠ " : ""}{b.t.from} → {b.t.to}</span>
                     </Link>
@@ -112,20 +126,27 @@ export default function BoardView({ trips, fleet, now, undated }: { trips: Board
           <h2 className="mb-2 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-black/50">A hét fuvarai időrendben</h2>
           <ul className="divide-y divide-black/10 border-2 border-black bg-white">
             {shown.flatMap((r) => r.bars.map((b) => ({ ...b, vehicle: r.name }))).sort((x, y) => x.a - y.a).map((b) => (
-              <li key={b.t.id}>
-                <Link href={`/planner?trip=${encodeURIComponent(b.t.id)}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-3 py-2.5 transition hover:bg-[#00ff9d]/20">
+              <li key={b.t.id} className="flex flex-wrap items-center gap-x-2 pr-3">
+                <Link href={`/planner?trip=${encodeURIComponent(b.t.id)}`} className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5 px-3 py-2.5 transition hover:bg-[#00ff9d]/20">
                   <span className="w-[150px] shrink-0 font-mono text-[12px] font-bold tabular-nums">{full(b.a)}</span>
                   <span className="min-w-0 flex-1 text-[13.5px]"><b>{b.t.from} → {b.t.to}</b> <span className="text-black/55">· {b.t.name}</span></span>
-                  <span className="text-[12px] text-black/60">{b.vehicle} · érkezik: {full(b.b)} · {b.t.km.toLocaleString("hu-HU")} km</span>
+                  <span className="text-[12px] text-black/60">érkezik: {full(b.b)} · {b.t.km.toLocaleString("hu-HU")} km · {STATUS_LABEL[b.t.status]}</span>
                   {b.clash && <span className="bg-red-600 px-1.5 py-0.5 text-[11px] font-bold text-white">ütközik</span>}
                 </Link>
+                {fleet.length > 0 ? (
+                  <select aria-label={`${b.t.name}: melyik jármű viszi`} value={fleet.includes(b.vehicle) ? b.vehicle : ""} onChange={(e) => move(b.t, e.target.value)} className={`mb-2 max-w-[190px] cursor-pointer border-2 bg-white px-2 py-1.5 text-[12px] font-bold sm:mb-0 ${b.clash ? "border-red-600" : "border-black/20"}`}>
+                    {!fleet.includes(b.vehicle) && <option value="">– válassz járművet –</option>}
+                    {fleet.map((n) => <option key={n} value={n}>🚚 {n}</option>)}
+                  </select>
+                ) : <span className="text-[12px] text-black/50">{b.vehicle}</span>}
               </li>
             ))}
           </ul>
         </section>
       )}
+      {msg && <p role="status" className="border-2 border-black bg-[#00ff9d]/20 px-3 py-2 text-[13px]">{msg}</p>}
       <p className="text-[12px] text-black/50">
-        A jármű a fuvar mentésekor beállított jármű; a flottában lévővel a műszaki adatai alapján párosítjuk.
+        A fuvar a mentéskor kiválasztott flottajárműhöz tartozik, és a fenti listában másik kamionra tehető. A régebbi mentéseket a jármű műszaki adatai alapján párosítjuk. A lemondott fuvarok nem szerepelnek.
         {undated > 0 && ` ${undated} mentett fuvarnak nincs használható indulási vagy érkezési ideje, ezek nem szerepelnek a táblán.`}
       </p>
     </div>

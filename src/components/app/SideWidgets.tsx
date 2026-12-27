@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { SidebarData } from "@/lib/app-data";
 import { cetNow, upcomingBans, upcomingHolidays } from "@/lib/bans";
+import { docText } from "@/lib/trip-status";
 import { COUNTRY_NAMES } from "@/lib/country-names";
 import { flag } from "@/lib/format";
 import { DIESEL } from "@/lib/pois";
@@ -117,6 +118,18 @@ export function SideLive({ data, onNav }: { data: SidebarData | null; onNav?: ()
   const today = now === null ? 0 : Math.floor(now / 86400_000) * 86400_000;
   return (
     <div className="relative z-10 space-y-2">
+      {!!data?.docs?.length && (
+        <Box {...box("docs")} title="Határidők" href="/app/vehicles" more="járművek">
+          <span className="block space-y-1">
+            {data.docs.map((d) => (
+              <span key={`${d.vehicle}${d.label}`} className="flex items-start gap-2 text-[11.5px]">
+                <span aria-hidden className={`mt-1 h-2 w-2 shrink-0 rounded-full ${d.days < 0 ? "bg-rose-500" : "bg-amber-400"}`} />
+                <span className="min-w-0 text-white/75"><b className="text-white">{d.vehicle}</b> · {d.label}: <b className={d.days < 0 ? "text-rose-400" : "text-amber-300"}>{docText(d.days)}</b></span>
+              </span>
+            ))}
+          </span>
+        </Box>
+      )}
       <Box {...box("bans")} title="Kamionstop" href="/app/bans" more="naptár">
         {!bans ? <span className="block h-9" /> : (
           <>
@@ -179,7 +192,7 @@ export function SideLive({ data, onNav }: { data: SidebarData | null; onNav?: ()
         <Box {...box("me")} title="30 napod" href="/app/reports" more="kimutatás">
           {m.trips > 0 ? (
             <span className="grid grid-cols-3 gap-1 text-center">
-              {[[num(m.trips), "fuvar"], [num(m.km), "km"], [num(m.eur), "€ költség"]].map(([v, l]) => (
+              {[[num(m.trips), data?.active ? `fuvar · ${data.active} úton` : "fuvar"], [num(m.km), "km"], [num(m.eur), "€ költség"]].map(([v, l]) => (
                 <span key={l}><span className="block text-[15px] font-black tabular-nums text-white">{v}</span><span className="block font-mono text-[9px] font-bold uppercase tracking-[0.12em] text-white/45">{l}</span></span>
               ))}
             </span>

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { COUNTRY_NAMES } from "@/lib/country-names";
-import { dur, eur, flag, km } from "@/lib/format";
+import { dt, dur, eur, flag, km } from "@/lib/format";
+import { STATUS_LABEL, STATUS_TONE, type TripStatus } from "@/lib/trip-status";
 
 export interface TripListItem {
   id: string;
@@ -10,6 +11,11 @@ export interface TripListItem {
   from: string;
   to: string;
   favorite?: boolean;
+  status?: TripStatus;
+  vehicleName?: string;
+  /** a kapott fuvardíj (nettó €), ha a tervezőben megadták */
+  offer?: number;
+  departure?: string;
 }
 
 const short = (l: string) => l.split(/[—,]/)[0].trim();
@@ -44,7 +50,13 @@ export default function TripCard({ t }: { t: TripListItem }) {
           <div className="font-mono text-[11px] font-bold text-black/45">{km(s.roadKm)}</div>
         </div>
       </div>
-      <div className="mt-3.5"><RoadChips roads={s.roads} /></div>
+      <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11.5px] font-semibold">
+        <span className={`px-2 py-0.5 font-mono text-[10.5px] font-bold uppercase tracking-wide ${STATUS_TONE[t.status ?? "planned"]}`}>{STATUS_LABEL[t.status ?? "planned"]}</span>
+        {t.vehicleName && <span className="border border-black/15 px-2 py-0.5 text-black/70">🚚 {t.vehicleName}</span>}
+        {t.departure && <span className="text-black/50">indul: {dt(t.departure)}</span>}
+        {t.offer !== undefined && <span className={`ml-auto font-mono font-bold ${t.offer - s.totalEur < 0 ? "text-rose-600" : "text-[#0a7d52]"}`} title={`Kapott fuvardíj: ${eur(t.offer)}`}>{t.offer - s.totalEur < 0 ? "−" : "+"}{eur(Math.abs(t.offer - s.totalEur))}</span>}
+      </div>
+      <div className="mt-3"><RoadChips roads={s.roads} /></div>
       <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t-2 border-dashed border-black/10 pt-3.5 text-[11.5px] font-semibold text-black/65">
         <span className="border border-black/15 px-2 py-1 font-mono">⏱ {dur(s.drivingMin)}</span>
         <span className="bg-[#00ff9d]/25 px-2 py-1 font-mono text-black">💶 útdíj {eur(s.tollEur)}</span>

@@ -13,6 +13,7 @@ import Roadside from "./Roadside";
 import { thin, type ElevationProfile } from "@/lib/elevation";
 import { adblueShare, defaultTare, estimateFuel, levelStructures, maxCargo, tareOf } from "@/lib/energy";
 import { etaAt, localToUtc } from "@/lib/eta";
+import type { VehicleDocs } from "@/lib/trip-status";
 import type { WxPoint, WxStop } from "@/lib/weather";
 import { filterFuel, loadPoiSettings, savePoiSettings, type FuelPoi, type PoiData, type PoiSettings } from "@/lib/pois";
 import { addStop, applyPlan, autoPlan, cumulative, fractionAtHours, hoursAt, pointAtFraction, snapToRoute, type PlanStop, stopWindow } from "@/lib/schedule";
@@ -47,7 +48,7 @@ function nextDeparture() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-export interface FleetItem { id: string; name: string; v: Vehicle }
+export interface FleetItem { id: string; name: string; v: Vehicle; docs?: VehicleDocs }
 export interface Saved {
   vehicle?: Vehicle;
   costs?: Partial<CostInputs>;
@@ -859,7 +860,7 @@ export default function Planner({ initialSaved, initialTrip, initialFuel }: { in
     const name = window.prompt("A jármű neve a flottában (pl. rendszám vagy típus):", fleetItem?.name ?? "");
     if (!name?.trim()) return;
     const existing = fleet.find((f) => f.name === name.trim());
-    const item: FleetItem = { id: existing?.id ?? `f${uid()}`, name: name.trim(), v: vehicle };
+    const item: FleetItem = { ...existing, id: existing?.id ?? `f${uid()}`, name: name.trim(), v: vehicle };
     setFleet((fl) => [...fl.filter((f) => f.id !== item.id), item]);
     if (!defaultFleet) setDefaultFleet(item.id);
   };
@@ -1100,6 +1101,7 @@ export default function Planner({ initialSaved, initialTrip, initialFuel }: { in
     }
     const body = {
       name,
+      vehicleName: fleetItem?.name ?? "",
       waypoints: routeWps.map((w) => ({ lat: w.lat, lon: w.lon, label: w.label, ...(w.via ? { via: true } : {}), ...(w.ferry ? { ferry: w.ferry } : {}), ...(w.cargo ? { cargo: w.cargo } : {}), ...(w.fuel ? { fuel: w.fuel } : {}), ...(w.fuelAuto ? { fuelAuto: true } : {}), ...(waypoints.find((x) => x && x.lat === w.lat && x.lon === w.lon)?.stopMin ? { stopMin: waypoints.find((x) => x && x.lat === w.lat && x.lon === w.lon)!.stopMin } : {}) , ...(stopWindow(waypoints.find((x) => x && x.lat === w.lat && x.lon === w.lon)) ? { open: waypoints.find((x) => x && x.lat === w.lat && x.lon === w.lon)!.open } : {}) })),
       vehicle,
       options: { avoidTolls: options.avoidTolls, avoidHighways: options.avoidHighways, flexRules: options.flexRules, waitBans: options.waitBans, departure: options.departure, crew: options.crew, cargoT: options.cargoT, offerEur: options.offerEur, emptyBack: options.emptyBack },

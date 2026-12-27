@@ -16,6 +16,10 @@ export interface SidebarData {
   month?: { trips: number; km: number; eur: number };
   /** a legutóbb módosított fuvar (a „Folytatás” linkhez) */
   last?: { id: string; name: string };
+  /** 30 napon belül lejáró vagy lejárt jármű-okmányok */
+  docs?: { vehicle: string; label: string; days: number }[];
+  /** most úton lévő fuvarok száma */
+  active?: number;
 }
 
 export const CHANNEL_LABEL: Record<string, string> = {

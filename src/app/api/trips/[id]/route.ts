@@ -2,6 +2,7 @@ import { z } from "zod";
 import { apiError, requireActive } from "@/lib/server/auth";
 import { getDb, isOid } from "@/lib/server/models";
 import { tripSchema } from "@/lib/server/trip-schema";
+import { TRIP_STATUSES } from "@/lib/trip-status";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -25,10 +26,12 @@ export async function PATCH(req: Request, { params }: Ctx) {
     const { id } = await params;
     if (!isOid(id)) return Response.json({ error: "Nincs ilyen fuvar." }, { status: 404 });
     const body = await req.json().catch(() => ({}));
-    const keys = Object.keys(body);
-    const patch = keys.length === 1 && keys[0] === "name" ? z.object({ name: z.string().trim().min(1).max(120) }).parse(body)
-      : keys.length === 1 && keys[0] === "favorite" ? z.object({ favorite: z.boolean() }).parse(body)
-      : tripSchema.parse(body);
+    // részleges módosítás (név, kedvenc, állapot, jármű) vagy teljes újramentés a tervezőből
+    const patch = body && typeof body === "object" && "waypoints" in body ? tripSchema.parse(body)
+      : z.object({
+        name: z.string().trim().min(1).max(120), favorite: z.boolean(), status: z.enum(TRIP_STATUSES),
+        vehicleName: z.string().trim().max(60), vehicle: z.record(z.string(), z.unknown()),
+      }).partial().strict().refine((x) => Object.keys(x).length > 0, "Nincs mit módosítani.").parse(body);
     const { Trip } = await getDb();
     const r = await Trip.updateOne({ _id: id, userId: u._id }, { $set: patch });
     return r.matchedCount ? Response.json({ ok: true }) : Response.json({ error: "Nincs ilyen fuvar." }, { status: 404 });

@@ -8,6 +8,9 @@ import { VEHICLE_PRESETS } from "@/lib/presets";
 import type { EuroClass, Vehicle } from "@/lib/types";
 import { km } from "@/lib/format";
 import TruckSide from "./TruckSide";
+import { DOC_KINDS, daysLeft, docAlerts, docText, type VehicleDocs } from "@/lib/trip-status";
+
+const todayIso = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Budapest" });
 
 const EURO: { v: EuroClass; l: string }[] = [{ v: "euro6", l: "EURO 6" }, { v: "euro5", l: "EURO 5" }, { v: "euro4", l: "EURO 4" }, { v: "older", l: "EURO 3 vagy régebbi" }];
 const euroLabel = (e: EuroClass) => EURO.find((x) => x.v === e)?.l.replace(" vagy régebbi", "-") ?? e;
@@ -64,6 +67,10 @@ export default function VehiclesManager({ initialFleet, initialDefault, usage }:
     await commit(next, def === f.id ? next[0]?.id : def);
   };
   const duplicate = async (f: FleetItem) => commit([...fleet, { id: uid(), name: `${f.name} (másolat)`, v: { ...f.v } }], def);
+  // a mai nap csak a böngészőben ismert: az első kirajzolás után töltődik be
+  const [today, setToday] = useState("");
+  useEffect(() => { const t = window.setTimeout(() => setToday(todayIso()), 0); return () => clearTimeout(t); }, []);
+  const alerts = useMemo(() => (today ? docAlerts(fleet, today, 30) : []), [fleet, today]);
 
   return (
     <div className="space-y-6">
@@ -74,6 +81,15 @@ export default function VehiclesManager({ initialFleet, initialDefault, usage }:
         </span>
         <button onClick={openNew} className="btn-primary ml-auto">+ Új jármű</button>
       </div>
+
+      {alerts.length > 0 && (
+        <section className={`border-2 p-4 ${alerts[0].days < 0 ? "border-red-600 bg-red-50" : "border-amber-500 bg-amber-50"}`} aria-label="Lejáró okmányok">
+          <h2 className="font-mono text-[11px] font-bold uppercase tracking-[0.2em]">⚠ Határidők a következő 30 napban</h2>
+          <ul className="mt-2 space-y-1 text-[13.5px]">
+            {alerts.map((a) => <li key={`${a.vehicle}${a.kind}`}><b>{a.vehicle}</b> · {a.label}: <b className={a.days < 0 ? "text-red-700" : ""}>{docText(a.days)}</b> <span className="text-black/55">({a.date.replaceAll("-", ".")}.)</span></li>)}
+          </ul>
+        </section>
+      )}
 
       {fleet.length ? (
         <div className="rr-stack grid gap-5 md:grid-cols-2 xl:grid-cols-3">
@@ -112,6 +128,14 @@ export default function VehiclesManager({ initialFleet, initialDefault, usage }:
                   <span>{u?.n ? <><b className="text-black">{u.n}</b> fuvar · {km(u.km)}</> : "Még nincs fuvar ezzel"}</span>
                   <span className="font-mono text-[11px]">{hu(f.v.consumption)} l/100 km</span>
                 </div>
+                {today && DOC_KINDS.some(([k]) => f.docs?.[k]) && (
+                  <ul className="flex flex-wrap gap-1.5 px-4 pb-3 text-[11px] font-semibold">
+                    {DOC_KINDS.filter(([k]) => f.docs?.[k]).map(([k, l]) => {
+                      const d = daysLeft(f.docs![k]!, today);
+                      return <li key={k} title={`${l}: ${f.docs![k]!.replaceAll("-", ".")}.`} className={`px-2 py-0.5 ${d < 0 ? "bg-red-600 text-white" : d <= 30 ? "bg-amber-400 text-black" : "bg-black/[0.06] text-black/70"}`}>{l}: {d < 0 ? "lejárt" : d <= 30 ? `${d} nap` : f.docs![k]!.slice(0, 7).replace("-", ".")}</li>;
+                    })}
+                  </ul>
+                )}
                 <div className="mt-auto flex items-stretch border-t-2 border-black">
                   <Link href={`/planner?vehicle=${encodeURIComponent(f.id)}`} className="flex flex-1 items-center justify-center gap-2 bg-black py-3 text-[11.5px] font-extrabold uppercase tracking-[0.16em] text-white transition hover:bg-[#00ff9d] hover:text-black">
                     Tervezés ezzel <span className="font-mono">→</span>
@@ -141,6 +165,7 @@ export default function VehiclesManager({ initialFleet, initialDefault, usage }:
 function Editor({ item, isNew, onClose, onSave, names }: { item: FleetItem; isNew: boolean; onClose: () => void; onSave: (f: FleetItem) => void; names: string[] }) {
   const [name, setName] = useState(item.name);
   const [v, setV] = useState<Vehicle>(item.v);
+  const [docs, setDocs] = useState<VehicleDocs>(item.docs ?? {});
   const [preset, setPreset] = useState<string>(() => VEHICLE_PRESETS.find((p) => JSON.stringify(p.v) === JSON.stringify(item.v))?.id ?? "");
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -224,11 +249,23 @@ function Editor({ item, isNew, onClose, onSave, names }: { item: FleetItem; isNe
               <span className={`absolute top-1 h-4 w-4 transition-all ${v.hazmat ? "left-6 bg-[#ff8a00]" : "left-1 bg-white"}`} />
             </span>
           </button>
+          <fieldset>
+            <legend className="label-xs">Okmányok és határidők · lejárat előtt 30 nappal figyelmeztetünk</legend>
+            <div className="mt-2 grid grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-3">
+              {DOC_KINDS.map(([k, l]) => (
+                <label key={k} className="block">
+                  <span className="text-[12px] font-semibold text-black/65">{l}</span>
+                  <input type="date" value={docs[k] ?? ""} min="2000-01-01" max="2099-12-31" onChange={(e) => setDocs((d) => { const n = { ...d }; if (e.target.value) n[k] = e.target.value; else delete n[k]; return n; })}
+                    className="w-full border-b-2 border-black/15 bg-transparent py-2 text-[15px] font-bold text-black outline-none focus:border-black" />
+                </label>
+              ))}
+            </div>
+          </fieldset>
           {errors.length > 0 && name.trim() !== "" && <ul className="space-y-1 text-[13px] text-rose-600">{errors.map((e) => <li key={e}>• {e}</li>)}</ul>}
         </div>
         <div className="flex shrink-0 items-center justify-end gap-3 border-t-2 border-black px-5 py-4 md:px-7">
           <button onClick={onClose} className="px-4 py-3 font-mono text-[12px] font-bold uppercase tracking-[0.15em] text-black/55 hover:text-black">Mégse</button>
-          <button disabled={errors.length > 0} onClick={() => onSave({ id: item.id, name: name.trim(), v })} className="btn-primary">{isNew ? "Hozzáadás a flottához" : "Mentés"}</button>
+          <button disabled={errors.length > 0} onClick={() => onSave({ id: item.id, name: name.trim(), v, ...(Object.keys(docs).length ? { docs } : {}) })} className="btn-primary">{isNew ? "Hozzáadás a flottához" : "Mentés"}</button>
         </div>
       </div>
     </div>

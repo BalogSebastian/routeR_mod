@@ -56,6 +56,10 @@ export interface ITrip {
   options: Record<string, unknown>;
   summary: ITripSummary;
   favorite?: boolean;
+  /** planned | active | done | invoiced | cancelled (lib/trip-status.ts) */
+  status?: string;
+  /** a flottából hozzárendelt jármű neve */
+  vehicleName?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -145,6 +149,8 @@ const tripSchema = new Schema<ITrip>(
     options: { type: Schema.Types.Mixed, default: {} },
     summary: { type: Schema.Types.Mixed, required: true },
     favorite: { type: Boolean, default: false },
+    status: { type: String, enum: ["planned", "active", "done", "invoiced", "cancelled"], default: "planned" },
+    vehicleName: { type: String, trim: true, maxlength: 60 },
   },
   { timestamps: true },
 );

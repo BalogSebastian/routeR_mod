@@ -9,6 +9,8 @@ export const tripSchema = z.object({
     fuel: z.string().max(40).optional(), fuelAuto: z.boolean().optional(),
   })).min(2).max(14),
   vehicle: z.record(z.string(), z.unknown()),
+  /** a flottából választott jármű neve (üres: nincs hozzárendelve) */
+  vehicleName: z.string().trim().max(60).optional(),
   options: z.record(z.string(), z.unknown()),
   summary: z.object({
     distanceKm: z.number(), roadKm: z.number(), tollEur: z.number(), totalEur: z.number(), drivingMin: z.number(),
