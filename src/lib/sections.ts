@@ -1,17 +1,25 @@
+import speedData from "@/data/truck-speeds.json";
 import type { LngLat, RoadClassKey, RoadSection } from "./types";
 
 /* ---------- kamionos sebességmodell ---------- */
 
 /**
- * Kamion (40 t, >7,5 t) megengedett legnagyobb sebessége: [autópálya, országút] km/h.
- * Forrás: nemzeti KRESZ-ek (tájékoztató). Ismeretlen országnál 80 / 70.
+ * A jármű megengedett legnagyobb sebessége országonként: [autópálya, autóút / osztott pályás főút, országút] km/h.
+ * Az adat a `src/data/truck-speeds.json`-ban van (forrás: az OpenStreetMap „Default speed limits” táblája a
+ * westnordost/osm-legal-default-speeds tárolóból; frissítés: scripts/truck-speeds.py). A korlát a jármű össztömegétől
+ * és attól függ, hogy van-e pótkocsija (nyerges is) – 12 m-nél hosszabb járműnél pótkocsit feltételezünk.
+ * Ismeretlen országnál 80 / 80 / 70.
  */
-const TRUCK_LIMIT: Record<string, [number, number]> = {
-  HU: [80, 70], DE: [80, 60], AT: [80, 70], SK: [90, 80], CZ: [80, 80], PL: [80, 70], SI: [80, 80], HR: [80, 80],
-  RO: [90, 80], BG: [80, 80], RS: [80, 70], IT: [80, 70], FR: [90, 80], ES: [90, 80], PT: [90, 80], CH: [80, 80],
-  NL: [80, 80], BE: [90, 60], LU: [90, 75], DK: [80, 80], SE: [80, 80], NO: [80, 80], FI: [80, 80], GR: [80, 80],
-  LT: [90, 70], LV: [90, 80], EE: [90, 80], BA: [80, 70], ME: [80, 70], MK: [80, 70], AL: [80, 70], UA: [80, 70], TR: [90, 80],
-};
+export interface SpeedVehicle { weight: number; length?: number }
+const LIMITS = speedData.limits as Record<string, { mw: number[]; ex: number[]; ru: number[] }>;
+export function truckLimits(cc: string | undefined, v?: SpeedVehicle): [number, number, number] {
+  const w = v?.weight ?? 40;
+  const band = w <= 3.5 ? 0 : w <= 7.5 ? 1 : w <= 12 ? 2 : 3;
+  const k = band * 2 + ((v?.length ?? 16.5) > 12 ? 1 : 0);
+  const r = cc ? LIMITS[cc] : undefined;
+  if (!r) return band === 0 ? [130, 110, 90] : [80, 80, 70];
+  return [r.mw[k], r.ex[k], r.ru[k]];
+}
 
 /** valós menetsebesség / megengedett sebesség (torlódások, lassítások, előzések nélküli átlag) */
 const MW_FACTOR = 0.97;
@@ -33,9 +41,9 @@ export interface SpeedEdge {
 }
 
 /** Egy él reális kamionos átlagsebessége (km/h): a kihelyezett / ország szerinti kamion-korlát és az úthálózati sebesség minimuma. */
-export function truckSpeed(e: SpeedEdge, cc: string | undefined): number {
+export function truckSpeed(e: SpeedEdge, cc: string | undefined, vehicle?: SpeedVehicle): number {
   const cls = e.roadClass ?? "";
-  const [capMw, capRural] = (cc && TRUCK_LIMIT[cc]) || [80, 70];
+  const [capMw, capEx, capRural] = truckLimits(cc, vehicle);
   const known = e.speed !== undefined || e.limit !== undefined;
   if (!known) return FALLBACK[cls] ?? FALLBACK.unclassified;
   const net = e.speed ?? Infinity;
@@ -47,7 +55,10 @@ export function truckSpeed(e: SpeedEdge, cc: string | undefined): number {
     v = Math.min(lim, capMw, net === Infinity ? capMw : Math.max(net, 40)) * MW_FACTOR;
   } else if (cls === "trunk") {
     // gyorsforgalmi / négysávos főút: az autópálya-korlát, de a kihelyezett sebesség alatt
-    v = Math.min(lim, net === Infinity ? capRural : Math.max(net, 40), Math.max(capRural, Math.min(capMw, lim))) * (lim <= 60 ? URBAN_FACTOR : RURAL_FACTOR);
+    // a 100 km/h-s vagy gyorsabb táblás szakasz autóút jellegű: ott az autóútra érvényes korlát számít
+    // Romániában az európai jelentőségű országos főutakra (a térképen „trunk”) is ez érvényes
+    const cap = (lim !== Infinity && lim >= 100) || (cc === "RO" && cls === "trunk") ? capEx : capRural;
+    v = Math.min(lim, net === Infinity ? cap : Math.max(net, 40), cap) * (lim <= 60 ? URBAN_FACTOR : RURAL_FACTOR);
   } else if (lim <= 60 || cls === "residential" || cls === "service_other" || cls === "unclassified") {
     // lakott terület / helyi út
     v = Math.min(lim, net, 50) * URBAN_FACTOR;

@@ -222,6 +222,9 @@ export function truckCosting(v: Vehicle, o: RouteOptions) {
       height: v.height,
       width: v.width,
       length: v.length,
+      // tengelyszám: a tengelyszámhoz kötött tiltásokhoz (maxaxles). A `top_speed`-et szándékosan nem adjuk meg:
+      // mérés szerint 90-re állítva a szerver a gyorsabb utakat (autópályát) kerülné, 15–20%-kal hosszabb úton.
+      axle_count: Math.min(20, Math.max(2, Math.round(v.axles || 5))),
       hazmat: v.hazmat,
       use_tolls: o.avoidTolls ? 0 : 1,
       use_highways: o.avoidHighways ? 0 : 1,

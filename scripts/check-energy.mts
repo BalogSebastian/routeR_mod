@@ -146,4 +146,22 @@ ok("lehetetlen határidőnél nincs javaslat", adviseDeparture(list, "2027-01-11
   ok("két sofőrrel 112 óra a heti keret, és 144 órán belül heti pihenő", wk2.length === 1 && wk2[0].atH <= 112.01 && (isoMs(wk2[0].time) - isoMs("2027-01-12T06:00")) / 3600_000 <= 144.01, wk2.map((x) => x.atH.toFixed(1)).join());
   ok("betervezett heti pihenőnél tájékoztatás, nem figyelmeztetés", w1.warnings.some((x) => /Heti pihenő betervezve/.test(x.text)) && !w1.warnings.some((x) => /meghaladja a heti/.test(x.text)));
 }
+
+// --- sebességhatárok járműre szabva ---
+{
+  const { truckLimits, truckSpeed } = await import("../src/lib/sections");
+  const artic = { weight: 40, length: 16.5 }, rigid = { weight: 12, length: 9 }, van = { weight: 3.5, length: 6 };
+  ok("40 t nyerges: HU 80/70/70, DE 80/80/60, AT 80/80/70", truckLimits("HU", artic).join() === "80,70,70" && truckLimits("DE", artic).join() === "80,80,60" && truckLimits("AT", artic).join() === "80,80,70", `${truckLimits("HU", artic)} | ${truckLimits("DE", artic)} | ${truckLimits("AT", artic)}`);
+  ok("a korlát függ a tömegtől és a pótkocsitól (IT: 80 nyerges, 90 a 12 t-s szóló)", truckLimits("IT", artic)[0] === 80 && truckLimits("IT", rigid)[0] === 90);
+  ok("3,5 t fölött sehol sem több 90-nél (sebességkorlátozó)", ["BG", "RO", "GB", "RS", "FR", "ES", "SK"].every((c) => truckLimits(c, artic)[0] <= 90 && truckLimits(c, rigid)[0] <= 90));
+  ok("a 3,5 t-s furgonra az általános korlát érvényes", truckLimits("HU", van)[0] === 130 && truckLimits("DE", van)[0] === 130 && truckLimits("AT", van)[2] === 100);
+  ok("jármű nélkül a 40 t-s nyergessel számol; ismeretlen ország: 80/80/70", truckLimits("HU").join() === "80,70,70" && truckLimits("ZZ").join() === "80,80,70");
+  ok("autópálya ≥ autóút ≥ országút minden országban és sávban", ["HU", "DE", "AT", "SK", "CZ", "PL", "SI", "HR", "RO", "BG", "RS", "IT", "FR", "ES", "PT", "CH", "NL", "BE", "DK", "SE", "GR", "TR", "GB"].every((c) => [artic, rigid, van].every((v) => { const [a, b, r] = truckLimits(c, v); return a >= b && b >= r && r >= 50; })));
+  const mw = { roadClass: "motorway", speed: 120, limit: 130 };
+  ok("autópályán a furgon gyorsabb a kamionnál", truckSpeed(mw, "HU", van) > truckSpeed(mw, "HU", artic) + 30 && Math.abs(truckSpeed(mw, "HU", artic) - 77.6) < 0.1, `${truckSpeed(mw, "HU", van).toFixed(0)} / ${truckSpeed(mw, "HU", artic).toFixed(1)}`);
+  ok("magyar autóút (110-es tábla): kamionnal 70", Math.abs(truckSpeed({ roadClass: "trunk", speed: 100, limit: 110 }, "HU", artic) - 63) < 0.1);
+  ok("osztrák autóút (100-as tábla): kamionnal 80", Math.abs(truckSpeed({ roadClass: "trunk", speed: 100, limit: 100 }, "AT", artic) - 72) < 0.1);
+  ok("román európai főút: 70, egyéb országút: 60", truckLimits("RO", artic).join() === "80,70,60" && Math.abs(truckSpeed({ roadClass: "trunk", speed: 80, limit: 90 }, "RO", artic) - 63) < 0.1 && Math.abs(truckSpeed({ roadClass: "secondary", speed: 80, limit: 90 }, "RO", artic) - 54) < 0.1);
+  ok("a kihelyezett tábla mindig számít", truckSpeed({ roadClass: "motorway", speed: 60, limit: 60 }, "HU", artic) < 60);
+}
 console.log(bad ? `\n${bad} HIBA` : "\nminden rendben"); process.exit(bad ? 1 : 0);

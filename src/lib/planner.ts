@@ -502,7 +502,7 @@ async function analyse(parts: Part[], req: RouteRequest, id: number, unavoidable
   // --- idő-profil: útvonal-arány → vezetési óra (kamionos sebességmodell útosztályonként) ---
   // Ha nincs élszintű adat: a Valhalla ideje +20%.
   // élenként: a routing-szerver sebessége / kihelyezett korlát, az ország kamion-sebességkorlátjával (sections.ts)
-  const edgeH: number[] = edges.map((e, i) => (e.ferry ? 0 : e.km / truckSpeed(e, ccs[i])));
+  const edgeH: number[] = edges.map((e, i) => (e.ferry ? 0 : e.km / truckSpeed(e, ccs[i], v)));
   const roadModelMin = edgeH.reduce((sum, h) => sum + h * 60, 0);
   const scale = accuracy === "edge" || !roadModelMin ? 1 : (valhallaRoadMin * 1.2) / roadModelMin;
   const profile: TimeProfile = [[0, 0]];
