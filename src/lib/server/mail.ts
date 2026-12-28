@@ -142,6 +142,30 @@ export async function sendApproved(to: string, name: string) {
   }), SEBASTIAN);
 }
 
+/** a tesotter.com-on kért hozzáférés jóváhagyása: a fiók kész, a felhasználó a linken állít be jelszót */
+export async function sendInvite(to: string, name: string, token: string, days: number): Promise<SendResult> {
+  return send(to, "Jóváhagytuk a routeR-hozzáférésedet", routerMailHtml({
+    preheader: "Jóváhagytuk a hozzáférésedet: állíts be jelszót, és már tervezheted is az első fuvarodat.",
+    kicker: "Hozzáférés · jóváhagyva",
+    title: `Jóváhagyva,<br>${esc(firstName(name))}.`,
+    accent: "Már csak egy jelszó kell.",
+    paragraphs: [
+      `Kedves ${esc(name)}!`,
+      "Köszönjük, hogy a tesotter.com-on hozzáférést kértél a <b>routeR</b>-hez. A kérésedet jóváhagytuk, a fiókodat létrehoztuk ehhez az e-mail-címhez.",
+      `Az alábbi gombbal állítsd be a jelszavadat. A link <b>${days} napig</b> érvényes, és csak egyszer használható.`,
+    ],
+    steps: [
+      { t: "Állíts be jelszót", d: "A lenti gombbal, legalább 8 karakter." },
+      { t: "Lépj be", d: `Ezzel az e-mail-címmel: ${esc(to)}` },
+      { t: "Tervezd meg az első fuvart", d: "Kamionra szabott útvonal, útdíj, pihenők és teljes költség egy helyen." },
+    ],
+    cta: { href: `${site()}/reset?token=${token}&welcome=1`, label: "Jelszó beállítása" },
+    afterCta: `Lejárt a link? <a href="${site()}/forgot" style="color:#000">Itt kérhetsz újat</a> ugyanezzel az e-mail-címmel.`,
+    signed: true,
+    why: "Ezt a levelet azért kaptad, mert a tesotter.com-on hozzáférést kértél a routeR-hez, és jóváhagytuk.",
+  }), SEBASTIAN);
+}
+
 /** regisztráció után: visszaigazolás a felhasználónak, hogy elbíráljuk a kérését */
 export async function sendRegistrationReceived(to: string, name: string) {
   await send(to, "Megkaptuk a routeR-regisztrációdat", routerMailHtml({
